@@ -99,8 +99,8 @@ export async function GET(request: NextRequest) {
     const members = await membersQuery;
     if (members.error) throw members.error;
     const [hostsResult, profiles] = await Promise.all([
-      pilotId ? db.from("team_video_hosts").select("member_id,enabled,google_calendar_id,google_refresh_secret").eq("member_id", pilotId)
-        : db.from("team_video_hosts").select("member_id,enabled,google_calendar_id,google_refresh_secret"),
+      pilotId ? db.from("team_video_hosts").select("member_id,enabled,google_calendar_id,google_refresh_secret,google_busy_calendar_ids").eq("member_id", pilotId)
+        : db.from("team_video_hosts").select("member_id,enabled,google_calendar_id,google_refresh_secret,google_busy_calendar_ids"),
       members.data.length ? db.from("profiles").select("id,first_name,last_name,status").in("id", members.data.map(m => m.profile_id))
         : Promise.resolve({ data: [], error: null }),
     ]);
@@ -137,7 +137,7 @@ export async function GET(request: NextRequest) {
       const host = hosts.get(member.id);
       let busy: Interval[] | null = null;
       if (host?.google_refresh_secret && host.google_calendar_id) {
-        try { busy = await googleBusy(await accessToken(member.id, host.google_refresh_secret), first, last); }
+        try { busy = await googleBusy(await accessToken(member.id, host.google_refresh_secret), first, last, host.google_busy_calendar_ids); }
         catch { /* An unknown calendar is never offered as free. */ }
       }
       const memberShifts = shifts.filter(s => s.member_id === member.id);
@@ -173,7 +173,7 @@ async function hostToken(memberId: string, requireEnabled: boolean) {
     }
   }
   if (!h?.google_refresh_secret || !h.google_calendar_id) throw new AdminApiError(409, "Il membro deve collegare Google Calendar.");
-  try { return { token: await accessToken(memberId, h.google_refresh_secret), calendar: h.google_calendar_id }; }
+  try { return { token: await accessToken(memberId, h.google_refresh_secret), calendar: h.google_calendar_id, busyCalendars: h.google_busy_calendar_ids }; }
   catch { throw new AdminApiError(503, "Google Calendar non verificabile. Riprova o ricollega l'account."); }
 }
 
@@ -223,7 +223,7 @@ export async function POST(request: NextRequest) {
       const [shifts, calls, busy] = await Promise.all([
         readShifts([memberId], date.toISODate()!, date.plus({ days: 1 }).toISODate()!),
         readCalls(from, to, memberId),
-        googleBusy(connection.token, from, to).catch(() => null),
+        googleBusy(connection.token, from, to, connection.busyCalendars).catch(() => null),
       ]);
       if (!isVideoSlotFree(from, shifts, intervals(calls.filter(c => c.id !== existing?.id)), busy)) {
         throw new AdminApiError(409, "Lo slot non e piu disponibile o Google non risponde.");

@@ -26,6 +26,7 @@ export const privateHeaders = { "Cache-Control": "private, no-store" };
 export type Host = {
   member_id: string; enabled: boolean; google_subject: string | null;
   google_calendar_id: string | null; google_refresh_secret: string | null;
+  google_busy_calendar_ids: string[] | null;
 };
 export type VideoCall = {
   id: string; owner_request_id: string | null; member_id: string | null; guest_email: string;

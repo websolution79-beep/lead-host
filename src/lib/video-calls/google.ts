@@ -5,6 +5,8 @@ import { slotEnd, type Interval } from "./slots";
 
 export const googleScopes = ["openid", "https://www.googleapis.com/auth/calendar.events.freebusy", "https://www.googleapis.com/auth/calendar.app.created"];
 export const googleEmailScope = "https://www.googleapis.com/auth/userinfo.email";
+export const googleCalendarListScope = "https://www.googleapis.com/auth/calendar.calendarlist.readonly";
+export const maxBusyCalendars = 20;
 export const callbackPath = "/api/admin/video-calls/google/callback";
 
 export function googleConfig() {
@@ -99,15 +101,47 @@ export async function videoGoogleCalendar(token: string, existingId?: string | n
   const conferences = calendar.conferenceProperties?.allowedConferenceSolutionTypes;
   return { id: calendar.id, meetUnsupported: Array.isArray(conferences) && !conferences.includes("hangoutsMeet") };
 }
-export async function googleBusy(token: string, timeMin: string, timeMax: string) {
-  // Read only the primary calendar's occupied intervals, never its events.
+type CalendarListEntry = { id: string; summary?: string; summaryOverride?: string; primary?: boolean };
+export async function listGoogleCalendars(token: string, videoCalendarId: string) {
+  const entries = new Map<string, { id: string; name: string; primary: boolean }>();
+  const signal = AbortSignal.timeout(6000);
+  let pageToken: string | undefined;
+  do {
+    const query = new URLSearchParams({ maxResults: "250", fields: "nextPageToken,items(id,summary,summaryOverride,primary)" });
+    if (pageToken) query.set("pageToken", pageToken);
+    const page = await request<{ items?: CalendarListEntry[]; nextPageToken?: string }>(
+      api + "/users/me/calendarList?" + query, token, "GET", undefined, signal,
+    );
+    for (const entry of page.items ?? []) {
+      if (!entry.id || entry.id === videoCalendarId) continue;
+      const id = entry.primary ? "primary" : entry.id;
+      entries.set(id, { id, name: entry.summaryOverride || entry.summary || "Calendario Google", primary: entry.primary === true });
+    }
+    pageToken = page.nextPageToken;
+  } while (pageToken);
+  // The primary alias also works if the main calendar was hidden from the list.
+  if (!entries.has("primary")) entries.set("primary", { id: "primary", name: "Calendario principale", primary: true });
+  return [...entries.values()].sort((a, b) => Number(b.primary) - Number(a.primary) || a.name.localeCompare(b.name, "it"));
+}
+
+export async function googleBusy(token: string, timeMin: string, timeMax: string, calendarIds: string[] | null = null) {
+  const ids = calendarIds ?? ["primary"];
+  if (!ids.length || ids.length > maxBusyCalendars) throw new Error("Selezione calendari non valida.");
   const result = await request<{ calendars?: Record<string, { busy?: Interval[]; errors?: unknown[] }> }>(
-    api + "/freeBusy", token, "POST", { timeMin, timeMax, items: [{ id: "primary" }] },
+    api + "/freeBusy", token, "POST", { timeMin, timeMax, items: ids.map(id => ({ id })) },
   );
-  const calendar = Object.values(result.calendars ?? {})[0];
-  if (calendar?.errors?.length || !Array.isArray(calendar?.busy) ||
-    !calendar.busy.every(i => Number.isFinite(Date.parse(i.start)) && Date.parse(i.end) > Date.parse(i.start))) throw new Error("Disponibilita Google non verificabile.");
-  return calendar.busy;
+  const calendars = result.calendars ?? {};
+  const unmatched = Object.keys(calendars).filter(id => !ids.includes(id));
+  return ids.flatMap(id => {
+    // Google may resolve the primary alias to the underlying email/calendar ID.
+    const key = id === "primary" && !Object.hasOwn(calendars, id) && unmatched.length === 1 ? unmatched[0] : id;
+    const calendar = Object.hasOwn(calendars, key) ? calendars[key] : undefined;
+    if (calendar?.errors?.length || !Array.isArray(calendar?.busy) ||
+      !calendar.busy.every(i => i && Number.isFinite(Date.parse(i.start)) && Date.parse(i.end) > Date.parse(i.start))) {
+      throw new Error("Disponibilita Google non verificabile.");
+    }
+    return calendar.busy;
+  });
 }
 
 type VideoEvent = {

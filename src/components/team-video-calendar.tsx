@@ -35,6 +35,7 @@ const googleConnectionErrors = new Map([
   ["identity", "Google non ha confermato l'identita dell'account selezionato."],
   ["availability", "Google non ha consentito la verifica delle fasce occupate del calendario principale."],
   ["calendar", "Google non ha completato la creazione o la verifica del calendario Lead Host."],
+  ["calendar-permission", "L'accesso alla lista dei calendari non e stato autorizzato."],
   ["calendar-unconfirmed", "Google non ha confermato il calendario. Prima di riprovare, controlla se Videochiamate Lead Host compare nella lista dei tuoi calendari Google. Se compare, avvisa Lead Host per evitare duplicati."],
   ["storage", "Lead Host non ha potuto salvare il collegamento. Contatta l'amministratore prima di riprovare."],
   ["meet", "Google Meet non risulta disponibile sul calendario Lead Host di questo account."],
@@ -81,6 +82,85 @@ function useVideoApi() {
     if (!response.ok) throw new Error(result.error ?? "Videochiamate non disponibili.");
     return result;
   }, [supabase]);
+}
+
+type GoogleCalendarChoice = { id: string; name: string; primary: boolean };
+type GoogleCalendarSettings = { calendars?: GoogleCalendarChoice[]; selected: string[]; needsConsent?: boolean };
+
+async function calendarPreferences(signal?: AbortSignal, ids?: string[]): Promise<GoogleCalendarSettings> {
+  const response = await fetch("/api/admin/video-calls/google/calendars", {
+    cache: "no-store", signal, method: ids ? "POST" : "GET",
+    headers: ids ? { "Content-Type": "application/json", "X-LeadHost-Video": "1" } : undefined,
+    body: ids ? JSON.stringify({ ids }) : undefined,
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) throw new Error(data?.error ?? "Impostazioni Google non disponibili.");
+  return data;
+}
+
+function GoogleCalendarPreferences({ onSaved }: { onSaved: () => void }) {
+  const [settings, setSettings] = useState<GoogleCalendarSettings | null>(null);
+  const [ids, setIds] = useState<string[]>([]);
+  const [revision, refresh] = useState(0);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    calendarPreferences(controller.signal).then(result => {
+      setSettings(result);
+      setIds(result.selected);
+    }).catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [revision]);
+
+  const calendars = settings?.calendars ?? [];
+  const availableIds = new Set(calendars.map(c => c.id));
+  const chosen = ids.filter(id => availableIds.has(id));
+  const missing = (settings?.selected ?? []).some(id => !availableIds.has(id));
+  async function save() {
+    setSaving(true); setError(""); setSaved(false);
+    try {
+      const result = await calendarPreferences(undefined, chosen);
+      setSettings(result);
+      setIds(result.selected);
+      if (!result.needsConsent) { setSaved(true); onSaved(); }
+    } catch (error) { setError((error as Error).message); }
+    finally { setSaving(false); }
+  }
+  return <section aria-label="Calendari da controllare" className="grid gap-3 border-y border-slate-200 py-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-sm font-bold text-ink">Calendari da controllare</h2>
+      <button type="button" className={button} title="Aggiorna elenco calendari" aria-label="Aggiorna elenco calendari" disabled={saving}
+        onClick={() => { setSettings(null); setError(""); setSaved(false); refresh(n => n + 1); }}><RefreshCw size={16} /></button>
+    </div>
+    {!settings && !error && <p role="status" className="text-sm text-slate-600">Caricamento calendari...</p>}
+    {settings?.needsConsent && <div>
+      <button type="button" className={button} onClick={() => window.location.assign("/api/admin/video-calls/google/connect?calendars=1")}>
+        Autorizza elenco calendari Google
+      </button>
+    </div>}
+    {settings?.calendars && <>
+      {missing && <p role="status" className="text-sm text-amber-800">Uno o piu calendari selezionati non sono piu nell&apos;elenco. Controlla e salva la nuova selezione.</p>}
+      <fieldset disabled={saving} className="grid gap-2 sm:grid-cols-2">
+        <legend className="sr-only">Seleziona i calendari che bloccano gli slot</legend>
+        {calendars.map(calendar => <label key={calendar.id} className="flex min-h-11 min-w-0 items-center gap-3 rounded-md border border-slate-200 px-3 py-2 text-sm text-ink">
+          <input type="checkbox" className="size-4 shrink-0 accent-emerald-700" checked={chosen.includes(calendar.id)}
+            disabled={chosen.length >= 20 && !chosen.includes(calendar.id)} onChange={event => {
+              const checked = event.target.checked;
+              setSaved(false);
+              setIds(current => checked ? [...current, calendar.id] : current.filter(id => id !== calendar.id));
+            }} />
+          <span className="min-w-0 break-words">{calendar.name}{calendar.primary && <span className="block text-xs text-slate-600">Principale</span>}</span>
+        </label>)}
+      </fieldset>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className={button} onClick={save} disabled={!chosen.length || saving}>{saving ? "Salvataggio..." : "Salva calendari"}</button>
+        {saved && <p role="status" className="text-sm text-emerald-800">Calendari aggiornati.</p>}
+      </div>
+    </>}
+    {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+  </section>;
 }
 
 export function LeadVideoCall({ leadId }: { leadId: string }) {
@@ -157,6 +237,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
   const [error, setError] = useState(() => googleConnectionErrors.get(googleResult ?? "") ?? "");
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [calendarSettingsOpen, setCalendarSettingsOpen] = useState(googleResult === "calendars-connected");
   const date = week.toISODate()!;
   const days = Array.from({ length: 7 }, (_, i) => week.plus({ days: i }));
   const schedule = demo ? demoSchedule(date, demoCalls) : liveSchedule;
@@ -272,17 +353,21 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
         )}
       </div>
       {schedule?.viewer.memberId && (schedule.viewer.connected ?
-        <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={connectGoogle}>Ricollega Google</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={button} aria-expanded={calendarSettingsOpen} onClick={() => setCalendarSettingsOpen(open => !open)}>Calendari da controllare</button>
+          <button type="button" className={button} onClick={connectGoogle}>Ricollega Google</button>
           <button type="button" className={button} onClick={async () => {
             if (!window.confirm("Scollegare Google? Gli appuntamenti gia creati non verranno cancellati.")) return;
             try {
               const response = await fetch("/api/admin/video-calls/google/disconnect", { method: "POST", headers: { "X-LeadHost-Video": "1" } });
               if (!response.ok) throw new Error("Collegamento Google non aggiornato.");
+              setCalendarSettingsOpen(false);
               setFeedback("Google Calendar scollegato."); reload(n => n + 1);
             } catch (e) { setError((e as Error).message); }
           }}>Scollega Google</button></div>
         : <button type="button" className={button} onClick={connectGoogle}>Collega Google Calendar</button>)}
     </div>
+    {schedule?.viewer.connected && calendarSettingsOpen && <GoogleCalendarPreferences onSaved={() => { setSelected(null); reload(n => n + 1); }} />}
     {feedback && <p role="status" className="text-sm font-semibold text-emerald-800">{feedback}</p>}
     {(error || loadError) && <p role="alert" className="text-sm font-semibold text-red-700">{error || loadError}</p>}
     {unresolved.length > 0 && <p className="text-sm text-amber-800">Disponibilita non verificabile: {unresolved.join(", ")}.</p>}

@@ -125,3 +125,34 @@ test("calendar creation distinguishes missing IDs from Google HTTP failures", as
   await assert.rejects(g.videoGoogleCalendar("token"), error =>
     error.status === 403 && !error.message.includes("private details"));
 });
+
+test("calendar list loads later pages and excludes the calendar used to write video calls", async () => {
+  const g = await loadGoogle(async (url, init) => {
+    const request = new URL(url);
+    assert.match(request.pathname, /\/calendarList$/);
+    assert.equal(init.method, "GET");
+    if (request.searchParams.get("pageToken") === "next") {
+      return Response.json({ items: [{ id: "secondary", summaryOverride: "Lavoro" }] });
+    }
+    return Response.json({ nextPageToken: "next", items: [
+      { id: "personal", primary: true, summary: "Personale" },
+      { id: "video-calendar", summary: "Videochiamate Lead Host" },
+    ] });
+  });
+  assert.deepEqual(Array.from(await g.listGoogleCalendars("token", "video-calendar"), c => c.id), ["primary", "secondary"]);
+});
+
+test("FreeBusy merges selected calendars, without claiming availability for a missing or denied calendar", async () => {
+  let secondary = { busy: [{ start: call.starts_at, end: "2026-12-01T10:30:00Z" }] };
+  const g = await loadGoogle(async (url, init) => {
+    assert.match(url, /\/freeBusy$/);
+    assert.deepEqual(JSON.parse(init.body).items, [{ id: "primary" }, { id: "secondary" }]);
+    return Response.json({ calendars: { "resolved-primary": { busy: [] }, secondary } });
+  });
+  const check = () => g.googleBusy("token", call.starts_at, "2026-12-02T10:00:00Z", ["primary", "secondary"]);
+  assert.equal((await check()).length, 1);
+  secondary = undefined;
+  await assert.rejects(check(), /non verificabile/);
+  secondary = { errors: [{ reason: "notFound" }] };
+  await assert.rejects(check(), /non verificabile/);
+});

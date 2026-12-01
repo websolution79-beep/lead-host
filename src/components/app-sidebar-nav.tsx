@@ -33,6 +33,7 @@ import {
   UserCircle,
   Users,
   UsersRound,
+  Video,
 } from "lucide-react";
 import { RoleSwitcher } from "@/components/role-switcher";
 import { AdminLeadNavBadge } from "@/components/admin-lead-nav-badge";
@@ -45,6 +46,7 @@ import {
 
 type AppSidebarNavProps = {
   section: "pm" | "admin";
+  showVideoCalls?: boolean;
 };
 
 type AppNavLink = {
@@ -319,7 +321,7 @@ const adminLinks: AppNavLink[] = [
   },
 ];
 
-export function AppSidebarNav({ section }: AppSidebarNavProps) {
+export function AppSidebarNav({ section, showVideoCalls }: AppSidebarNavProps) {
   const pathname = usePathname();
   const session = useAppSession();
   const isRestrictedTeamMember =
@@ -345,7 +347,7 @@ export function AppSidebarNav({ section }: AppSidebarNavProps) {
         ...basePmLinks.slice(marketingInsertIndex),
       ]
     : basePmLinks;
-  const links =
+  const baseLinks =
     section === "admin"
       ? session.isSuperAdmin
         ? adminLinks.filter((link) => !link.teamMemberOnly)
@@ -360,6 +362,10 @@ export function AppSidebarNav({ section }: AppSidebarNavProps) {
             ...allowedAdminLinks.filter((link) => link.href !== "/admin/marketplace"),
           ]
         : pmNavigationLinks;
+  const links = baseLinks.flatMap(link => link.href === "/admin/presenze" && showVideoCalls &&
+    (session.isSuperAdmin || isRestrictedTeamMember)
+    ? [link, { ...link, label: "Videochiamate", href: "/admin/videochiamate", icon: Video }]
+    : [link]);
   const isTeamMemberMarketplaceView = section === "pm" && isRestrictedTeamMember;
   const contextLabel =
     section === "admin"

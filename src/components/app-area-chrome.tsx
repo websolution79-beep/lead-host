@@ -11,6 +11,7 @@ import {
   type AdminPermissionMap,
 } from "@/lib/admin/permissions";
 import type { MarketingAddonState } from "@/lib/addons/access";
+import { videoCallsEnabled, videoCallsDemoEnabled } from "@/lib/video-calls/server";
 
 type AppAreaChromeProps = {
   children: ReactNode;
@@ -216,9 +217,13 @@ export function AppAreaChrome({
           ]
         : basePmLinks;
   const homeHref = section === "admin" ? adminHomeHref : "/app/marketplace";
-  const mobileLinks = section === "pm" && isTeamMember
+  const showVideoCalls = (videoCallsEnabled() || videoCallsDemoEnabled()) && (isTeamMember || (section === "admin" && isSuperAdmin));
+  const baseMobileLinks = section === "pm" && isTeamMember
     ? [...links, { label: "Presenze e assenze", href: "/admin/presenze", group: "Team" }]
     : links;
+  const mobileLinks = baseMobileLinks.flatMap(link => link.href === "/admin/presenze" && showVideoCalls
+    ? [link, { ...link, label: "Videochiamate", href: "/admin/videochiamate" }]
+    : [link]);
 
   return (
     <main className="premium-shell min-h-screen">
@@ -226,7 +231,7 @@ export function AppAreaChrome({
         <div className="rounded-xl border border-slate-200 bg-white p-3">
           <BrandLogo href={homeHref} />
         </div>
-        <AppSidebarNav section={section} />
+        <AppSidebarNav section={section} showVideoCalls={showVideoCalls} />
         <AccountSummary />
       </aside>
       <section className="app-content flex min-h-screen min-w-0 max-w-full flex-col overflow-x-clip">

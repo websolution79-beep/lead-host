@@ -1,5 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
+
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
@@ -22,6 +24,8 @@ import { createPublicSupabaseClient } from "@/lib/supabase/client";
 import { AdminTeamCompensationSettings } from "@/components/admin-team-compensation-settings";
 import { AdminMemberCompensationRules } from "@/components/admin-member-compensation-rules";
 import { AdminTeamCompensations } from "@/components/admin-team-compensations";
+
+const VideoHostSetting = dynamic(() => import("@/components/team-video-calendar").then(m => m.VideoHostSetting));
 
 type AccessLevel = "read" | "write";
 
@@ -107,7 +111,7 @@ const emptyMemberDraft: MemberDraft = {
   password: "",
 };
 
-export function AdminTeamConsole() {
+export function AdminTeamConsole({ showVideoCalls = false }: { showVideoCalls?: boolean }) {
   const supabase = useMemo(() => createPublicSupabaseClient(), []);
   const [permissions, setPermissions] = useState<TeamPermission[]>([]);
   const [roles, setRoles] = useState<TeamRole[]>([]);
@@ -623,6 +627,7 @@ export function AdminTeamConsole() {
       {editingMember ? (
         <MemberEditModal
           member={editingMember}
+          showVideoCalls={showVideoCalls}
           firstName={editMemberFirstName}
           lastName={editMemberLastName}
           roleId={editMemberRoleId}
@@ -1053,6 +1058,7 @@ function MemberCreationModal({
 
 function MemberEditModal({
   member,
+  showVideoCalls,
   firstName,
   lastName,
   roleId,
@@ -1079,6 +1085,7 @@ function MemberEditModal({
   onSubmit,
 }: {
   member: TeamMember;
+  showVideoCalls: boolean;
   firstName: string;
   lastName: string;
   roleId: string;
@@ -1252,6 +1259,7 @@ function MemberEditModal({
           memberId={member.id}
           onDirtyChange={onCompensationRulesDirtyChange}
         />
+        {showVideoCalls && <VideoHostSetting key={member.id} memberId={member.id} active={member.status === "active"} />}
         <a
           className="btn btn-secondary w-full justify-center sm:w-auto"
           href={`/admin/i-miei-guadagni?previewMemberId=${member.id}`}

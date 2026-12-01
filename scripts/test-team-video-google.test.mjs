@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
+import * as crypto from "node:crypto";
+import test from "node:test";
+import ts from "typescript";
+
+async function loadGoogle(fetch) {
+  const context = createContext({ URL, URLSearchParams, Buffer, fetch, AbortSignal, setTimeout, process: { env: {
+    VIDEO_GOOGLE_CLIENT_ID: "demo", VIDEO_GOOGLE_CLIENT_SECRET: "demo", VIDEO_GOOGLE_ORIGIN: "https://example.invalid",
+    VIDEO_GOOGLE_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
+  } } });
+  const file = await readFile(new URL("../src/lib/video-calls/google.ts", import.meta.url), "utf8");
+  const script = ts.transpileModule(file, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const esm = new SourceTextModule(script, { context });
+  const stub = {
+    "server-only": {},
+    "node:crypto": crypto,
+    "@/lib/admin/auth": { AdminApiError: Error },
+    "./slots": { slotEnd: start => new Date(Date.parse(start) + 1_800_000).toISOString() },
+  };
+  await esm.link(specifier => {
+    const exports = stub[specifier];
+    assert.ok(exports, specifier);
+    return new SyntheticModule(Object.keys(exports), function () {
+      for (const [k, v] of Object.entries(exports)) this.setExport(k, v);
+    }, { context });
+  });
+  await esm.evaluate();
+  return esm.namespace;
+}
+
+const call = {
+  id: "3ab23304-5bc5-412a-84b4-9f7d26801646", operation_id: "demo-operation", status: "creating",
+  starts_at: "2026-12-01T10:00:00.000Z", next_starts_at: null, guest_email: "guest@example.invalid",
+};
+const meet = "https://meet.google.com/demo-test";
+
+test("create waits for Meet, invites once, then reschedules and cancels the same Google event", async () => {
+  const requests = [];
+  let event = null;
+  const g = await loadGoogle(async (url, init) => {
+    const body = init.body ? JSON.parse(init.body) : null;
+    requests.push({ url, method: init.method, body });
+    if (init.method === "GET") return event ? Response.json(event) : new Response(null, { status: 404 });
+    if (init.method === "POST") {
+      assert.equal(body.attendees, undefined);
+      assert.equal(body.id, call.id.replaceAll("-", ""));
+      event = { start: body.start, end: body.end };
+      return Response.json(event);
+    }
+    if (init.method === "PATCH") {
+      assert.match(url, /sendUpdates=all/);
+      event = { ...event, ...body };
+      return Response.json(event);
+    }
+    event = null;
+    return new Response(null, { status: 204 });
+  });
+  await assert.rejects(g.syncGoogleEvent("token", "secondary", call), /Meet non disponibile/);
+  assert.equal(requests.filter(r => r.method === "PATCH").length, 0);
+  event.hangoutLink = meet;
+  assert.equal(await g.syncGoogleEvent("token", "secondary", call), meet);
+  assert.equal(await g.syncGoogleEvent("token", "secondary", call), meet);
+  assert.equal(requests.filter(r => r.method === "POST").length, 1);
+  assert.equal(requests.filter(r => r.method === "PATCH").length, 1);
+  assert.equal(await g.syncGoogleEvent("token", "secondary", { ...call, status: "moving", next_starts_at: "2026-12-01T11:00:00Z" }), meet);
+  assert.equal(event.start.dateTime, "2026-12-01T11:00:00Z");
+  assert.equal(await g.syncGoogleEvent("token", "secondary", { ...call, status: "cancelling" }), null);
+  assert.equal(requests.at(-1).method, "DELETE");
+  assert.match(requests.at(-1).url, /sendUpdates=all/);
+});
+
+test("FreeBusy reads no personal events, detects per-calendar errors, and tokens are bound to each member", async () => {
+  let blocked = false;
+  const g = await loadGoogle(async (url, init) => {
+    assert.match(url, /\/freeBusy$/);
+    assert.deepEqual(JSON.parse(init.body).items, [{ id: "primary" }]);
+    return Response.json({ calendars: { primary: blocked ? { errors: [{ reason: "notFound" }] } :
+      { busy: [{ start: call.starts_at, end: "2026-12-01T10:30:00Z" }] } } });
+  });
+  assert.equal((await g.googleBusy("token", call.starts_at, "2026-12-02T10:00:00Z")).length, 1);
+  blocked = true;
+  await assert.rejects(g.googleBusy("token", call.starts_at, "2026-12-02T10:00:00Z"), /non verificabile/);
+  const sealed = g.seal("refresh-private", "member-a");
+  assert.equal(g.open(sealed, "member-a"), "refresh-private");
+  assert.throws(() => g.open(sealed, "member-b"));
+});

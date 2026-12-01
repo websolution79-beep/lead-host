@@ -1,0 +1,320 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { DateTime } from "luxon";
+import { CalendarDays, ChevronLeft, ChevronRight, Copy, RefreshCw, Video } from "lucide-react";
+import { TEAM_TIME_ZONE } from "@/lib/team-calendar";
+import { createPublicSupabaseClient } from "@/lib/supabase/client";
+
+const today = () => DateTime.now().setZone(TEAM_TIME_ZONE).setLocale("it");
+const format = (s: string) => DateTime.fromISO(s, { zone: TEAM_TIME_ZONE }).setLocale("it").toFormat("ccc d LLL, HH:mm");
+const button = "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-ink hover:border-emerald-500 disabled:opacity-50";
+type Person = { id: string; name: string; active: boolean; enabled: boolean; connected: boolean };
+type Call = { id: string; owner_request_id: string | null; member_id: string | null; status: string; meet_url: string | null; starts_at: string; next_starts_at: string | null; updated_at: string };
+type Lead = { owner_request_id: string; first_name: string | null; last_name: string | null };
+type Schedule = {
+  roster: Person[]; calls: Call[]; availability: { memberId: string; verified: boolean; free: string[] }[];
+  viewer: { memberId: string | null; connected: boolean }; names: Lead[];
+};
+const nameOf = (lead?: Lead) => [lead?.first_name, lead?.last_name].filter(Boolean).join(" ");
+const connectGoogle = () => window.location.assign("/api/admin/video-calls/google/connect");
+const demoLead = "3ab23304-5bc5-412a-84b4-9f7d26801646";
+const demoRoster = ["Anna Demo", "Luca Demo", "Sara Demo"].map((name, i) => ({
+  id: `demo-member-${i}`, name, enabled: true, connected: false, active: true,
+}));
+
+function demoSchedule(date: string, calls: Call[]): Schedule {
+  const week = DateTime.fromISO(date, { zone: TEAM_TIME_ZONE });
+  const availability = demoRoster.map((member, index) => {
+    const free: string[] = [];
+    for (let day = 0; day < 7; day++) {
+      for (let n = 0; n < 8; n++) {
+        const time = week.plus({ days: day }).set({ hour: 9 + (index + day) % 4 + Math.floor(n / 2), minute: n % 2 * 30 });
+        if (!calls.some(call => call.member_id === member.id &&
+          Date.parse(call.starts_at) === time.toMillis())) free.push(time.toUTC().toISO()!);
+      }
+    }
+    return { memberId: member.id, free, verified: true };
+  });
+  const end = week.plus({ days: 7 }).toMillis();
+  return {
+    roster: demoRoster, availability, viewer: { memberId: null, connected: false },
+    calls: calls.filter(call => Date.parse(call.starts_at) >= week.toMillis() && Date.parse(call.starts_at) < end),
+    names: [{ owner_request_id: demoLead, first_name: "Proprietario", last_name: "di esempio" }],
+  };
+}
+
+function useVideoApi() {
+  const supabase = useMemo(() => createPublicSupabaseClient(), []);
+  return useCallback(async (query: string, body?: object, signal?: AbortSignal) => {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) throw new Error("Sessione non disponibile. Accedi di nuovo.");
+    const response = await fetch("/api/admin/video-calls" + query, {
+      method: body ? "POST" : "GET", signal, cache: "no-store",
+      headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? "Videochiamate non disponibili.");
+    return result;
+  }, [supabase]);
+}
+
+export function LeadVideoCall({ leadId }: { leadId: string }) {
+  const api = useVideoApi();
+  const [detail, setDetail] = useState<{ call: Call | null; member?: string }>();
+  const [error, setError] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    api("?lead=" + encodeURIComponent(leadId), undefined, controller.signal).then(setDetail)
+      .catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => controller.abort();
+  }, [api, leadId]);
+  const call = detail?.call;
+  const week = call ? `&day=${DateTime.fromISO(call.starts_at, { zone: TEAM_TIME_ZONE }).toISODate()}` : "";
+  return <div className="my-4 flex flex-wrap items-center gap-2">
+    <a className={button} href={`/admin/videochiamate?lead=${leadId}${week}`}><Video size={16} />{call ? "Gestisci videochiamata" : "Fissa videochiamata"}</a>
+    <button className={button} type="button" aria-label="Copia ID lead" title="Copia ID lead" onClick={async () => {
+      try { await navigator.clipboard.writeText(leadId); setCopyStatus("ID lead copiato."); }
+      catch { setCopyStatus("Copia non disponibile."); }
+    }}><Copy size={16} /></button>
+    {copyStatus && <span role="status" className="text-sm text-muted">{copyStatus}</span>}
+    {call && <span className="text-sm text-muted">{format(call.starts_at)} · {detail?.member || "Team"}{call.status !== "confirmed" ? " · Sincronizzazione in sospeso" : ""}</span>}
+    {call?.status === "confirmed" && call.meet_url?.startsWith("https://meet.google.com/") && <a className={button} href={call.meet_url} target="_blank" rel="noreferrer">Meet</a>}
+    {error && <span className="text-sm text-muted">Stato appuntamento non disponibile.</span>}
+  </div>;
+}
+
+export function VideoHostSetting({ memberId, active }: { memberId: string; active: boolean }) {
+  const api = useVideoApi();
+  const [person, setPerson] = useState<Person>();
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api("?settings=1", undefined, controller.signal).then(result =>
+      setPerson((result.roster as Person[]).find(m => m.id === memberId)),
+    ).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [api, memberId]);
+  return <div className="rounded-lg border border-slate-200 p-4">
+    <label className="flex items-center gap-3 text-sm font-semibold text-ink">
+      <input type="checkbox" className="size-4 accent-emerald-700" checked={person?.enabled ?? false}
+        disabled={!person || saving || (!active && !person.enabled)} onChange={async event => {
+          const enabled = event.target.checked;
+          setSaving(true); setError("");
+          try { await api("", { action: "host", memberId, enabled }); setPerson({ ...person!, enabled }); }
+          catch (e) { setError((e as Error).message); } finally { setSaving(false); }
+        }} />
+      Prenotabile per videochiamate
+    </label>
+    <p className="mt-2 text-sm text-muted">{person ? (person.connected ? "Google Calendar collegato" : "Google Calendar non collegato") : "Caricamento impostazione..."}</p>
+    {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+  </div>;
+}
+
+export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleResult, demo = false }: { initialLead?: string; initialDay?: string; canSearch: boolean; googleResult?: string; demo?: boolean }) {
+  const api = useVideoApi();
+  const day = initialDay ? DateTime.fromISO(initialDay, { zone: TEAM_TIME_ZONE }).setLocale("it") : today();
+  const [week, setWeek] = useState(() => day.startOf("week"));
+  const [dayIndex, setDayIndex] = useState(() => day.weekday - 1);
+  const [liveSchedule, setSchedule] = useState<Schedule | null>(null);
+  const [demoCalls, setDemoCalls] = useState<Call[]>([]);
+  const [version, reload] = useState(0);
+  const [lead, setLead] = useState(demo ? demoLead : initialLead ?? "");
+  const [search, setSearch] = useState("");
+  const [matches, setMatches] = useState<Lead[]>([]);
+  const [searchError, setSearchError] = useState("");
+  const [memberFilter, setMemberFilter] = useState("");
+  const [selected, setSelected] = useState<{ memberId: string; startsAt: string } | null>(null);
+  const [moving, setMoving] = useState<Call | null>(null);
+  const [feedback, setFeedback] = useState(googleResult === "connected" ? "Google Calendar collegato." : "");
+  const [error, setError] = useState(googleResult === "account" ? "Ricollega lo stesso account Google e verifica che non sia gia collegato a un collega."
+    : googleResult === "error" ? "Collegamento Google non completato." : "");
+  const [loadError, setLoadError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const date = week.toISODate()!;
+  const days = Array.from({ length: 7 }, (_, i) => week.plus({ days: i }));
+  const schedule = demo ? demoSchedule(date, demoCalls) : liveSchedule;
+  useEffect(() => {
+    if (demo) return;
+    const controller = new AbortController();
+    api(`?week=${date}${moving ? `&moving=${moving.id}` : ""}`, undefined, controller.signal)
+      .then(data => { setSchedule(data); setLoadError(""); })
+      .catch(e => { if (!controller.signal.aborted) setLoadError(e.message); });
+    return () => controller.abort();
+  }, [api, date, version, moving, demo]);
+  useEffect(() => {
+    if (demo || !canSearch || search.trim().length < 2) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      api("?leadSearch=" + encodeURIComponent(search), undefined, controller.signal)
+        .then(result => { setMatches(result.leads); setSearchError(""); })
+        .catch(e => { if (!controller.signal.aborted) setSearchError(e.message); });
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [api, canSearch, search, demo]);
+
+  const people = new Map((schedule?.roster ?? []).map(m => [m.id, m]));
+  const names = new Map((schedule?.names ?? []).map(l => [l.owner_request_id, nameOf(l)]));
+  const unresolved = (schedule?.availability ?? []).filter(a => !a.verified).map(a => people.get(a.memberId)?.name);
+  const slots = new Map<string, string[]>();
+  const booked = new Map<string, Call[]>();
+  for (const call of schedule?.calls ?? []) {
+    if (memberFilter && memberFilter !== call.member_id) continue;
+    for (const time of [call.starts_at, call.next_starts_at]) {
+      if (!time) continue;
+      const key = new Date(time).toISOString();
+      booked.set(key, [...(booked.get(key) ?? []), call]);
+    }
+  }
+  for (const entry of schedule?.availability ?? []) {
+    if (moving ? moving.member_id !== entry.memberId : memberFilter && memberFilter !== entry.memberId) continue;
+    for (const time of entry.free) slots.set(time, [...(slots.get(time) ?? []), entry.memberId]);
+  }
+  async function submit(body: { action: string; id?: string; memberId?: string; startsAt?: string; leadId?: string; updatedAt?: string }) {
+    if (demo) {
+      const stamp = new Date().toISOString();
+      if (body.action === "create" && body.memberId && body.startsAt) {
+        const call: Call = { id: crypto.randomUUID(), owner_request_id: demoLead, member_id: body.memberId,
+          starts_at: body.startsAt, status: "confirmed", next_starts_at: null, meet_url: null, updated_at: stamp };
+        setDemoCalls(items => items.some(item => item.starts_at === call.starts_at) ? items : [...items, call]);
+      } else if (body.action === "move" && body.startsAt) {
+        const startsAt = body.startsAt;
+        setDemoCalls(items => items.some(item => item.id !== body.id && item.starts_at === startsAt)
+          ? items : items.map(item => item.id === body.id ? { ...item, starts_at: startsAt, updated_at: stamp } : item));
+      } else if (body.action === "cancel") {
+        setDemoCalls(items => items.filter(item => item.id !== body.id));
+      }
+      setSelected(null); setMoving(null); setError(""); setFeedback("Simulazione aggiornata. Nessun invito inviato.");
+      return;
+    }
+    setSaving(true); setError(""); setFeedback("");
+    try {
+      const result = await api("", body);
+      setSelected(null); setMoving(null);
+      setFeedback(result.pending ? "Sincronizzazione in sospeso. Usa Riprova sull'appuntamento." : "Calendario aggiornato.");
+      reload(n => n + 1);
+    } catch (e) { setError((e as Error).message); reload(n => n + 1); }
+    finally { setSaving(false); }
+  }
+  function navigate(offset: number) {
+    setSchedule(null); setSelected(null); setLoadError(""); setWeek(week.plus({ weeks: offset }));
+  }
+  function renderDay(i: number) {
+    return <div className={`${i === dayIndex ? "block" : "hidden"} min-w-0 xl:row-span-[23] xl:grid xl:grid-rows-subgrid`} key={i}>
+      <h2 className="border-b border-slate-200 bg-slate-50 p-2 text-center text-sm font-bold text-ink">{days[i].toFormat("ccc d LLL")}</h2>
+      {Array.from({ length: 22 }, (_, n) => {
+        const time = days[i].set({ hour: 9 + Math.floor(n / 2), minute: n % 2 * 30 });
+        const free = slots.get(time.toUTC().toISO()!) ?? [];
+        return <div className="min-h-16 border-b border-slate-200 p-1.5" key={n}>
+          <div className="text-xs font-medium text-slate-600">{time.toFormat("HH:mm")}</div>
+          <div className="mt-1 flex flex-wrap gap-1">{free.map(id =>
+            <button type="button" className="min-h-9 min-w-0 max-w-full break-words rounded-md bg-emerald-50 px-2 py-1 text-left text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+              onClick={() => { setError(""); setSelected({ memberId: id, startsAt: time.toUTC().toISO()! }); }} key={id}>{people.get(id)?.name}</button>,
+          )}</div>
+          {booked.get(time.toUTC().toISO()!)?.map(call => <a key={call.id} href={`#call-${call.id}`}
+            className={`mt-1 flex min-h-9 items-center gap-1 break-words rounded-md px-2 py-1 text-xs font-semibold ${call.status === "confirmed" ? "bg-blue-50 text-blue-900" : "bg-amber-50 text-amber-900"}`}>
+            <Video size={13} className="shrink-0" />{people.get(call.member_id ?? "")?.name ?? "Team"}
+          </a>)}
+        </div>;
+      })}
+    </div>;
+  }
+
+  return <div className="grid gap-5">
+    {demo && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+      <strong>Modalità dimostrativa.</strong> Gli slot e i nominativi sono fittizi. Nessun appuntamento viene salvato o inviato a Google.
+    </p>}
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={button} aria-label="Settimana precedente" title="Settimana precedente" onClick={() => navigate(-1)}><ChevronLeft size={17} /></button>
+        <button type="button" className={button} aria-label="Settimana successiva" title="Settimana successiva" onClick={() => navigate(1)}><ChevronRight size={17} /></button>
+        <span className="flex items-center gap-2 text-sm font-bold text-ink"><CalendarDays size={17} />{week.toFormat("d LLL yyyy")} - {days[6].toFormat("d LLL yyyy")}</span>
+        <button type="button" className={button} aria-label="Aggiorna disponibilita" title="Aggiorna disponibilita" onClick={() => reload(n => n + 1)}><RefreshCw size={16} /></button>
+      </div>
+      {schedule?.viewer.memberId && (schedule.viewer.connected ?
+        <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={connectGoogle}>Ricollega Google</button>
+          <button type="button" className={button} onClick={async () => {
+            if (!window.confirm("Scollegare Google? Gli appuntamenti gia creati non verranno cancellati.")) return;
+            try {
+              const response = await fetch("/api/admin/video-calls/google/disconnect", { method: "POST", headers: { "X-LeadHost-Video": "1" } });
+              if (!response.ok) throw new Error("Collegamento Google non aggiornato.");
+              setFeedback("Google Calendar scollegato."); reload(n => n + 1);
+            } catch (e) { setError((e as Error).message); }
+          }}>Scollega Google</button></div>
+        : <button type="button" className={button} onClick={connectGoogle}>Collega Google Calendar</button>)}
+    </div>
+    {feedback && <p role="status" className="text-sm font-semibold text-emerald-800">{feedback}</p>}
+    {(error || loadError) && <p role="alert" className="text-sm font-semibold text-red-700">{error || loadError}</p>}
+    {unresolved.length > 0 && <p className="text-sm text-amber-800">Disponibilita non verificabile: {unresolved.join(", ")}.</p>}
+    <section className="grid gap-3 border-y border-slate-200 py-3">
+      <div className="flex flex-wrap items-end gap-3">
+        {!initialLead && !demo && <label className="grid min-w-48 flex-1 gap-1 text-sm font-semibold">
+          {canSearch ? "Cerca proprietario" : "ID lead"}
+          <input className="form-input" value={canSearch ? search : lead} onChange={e => {
+            if (canSearch) { setSearch(e.target.value); setMatches([]); setLead(""); }
+            else setLead(e.target.value.trim());
+          }} />
+        </label>}
+        <label className="grid min-w-40 gap-1 text-sm font-semibold">Membro
+          <select className="form-input" value={memberFilter} disabled={Boolean(moving)} onChange={e => setMemberFilter(e.target.value)}>
+            <option value="">Tutti</option>
+            {schedule?.roster.filter(m => m.active && m.enabled).map(m => <option value={m.id} key={m.id}>{m.name}</option>)}
+          </select>
+        </label>
+      </div>
+      {searchError && <p role="alert" className="text-sm text-red-700">{searchError}</p>}
+      {!lead && matches.length > 0 && <div className="flex flex-wrap gap-2">{matches.map(item =>
+        <button type="button" className={button} key={item.owner_request_id} onClick={() => { setLead(item.owner_request_id); setSearch(nameOf(item)); setMatches([]); }}>
+          {nameOf(item) || "Lead"} · {item.owner_request_id.slice(0, 8)}
+        </button>,
+      )}</div>}
+      {lead && <p className="text-sm text-muted">Lead: {demo ? "Proprietario di esempio" : search || lead.slice(0, 8)}</p>}
+      {moving && <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">Sposta: {people.get(moving.member_id ?? "")?.name}, {format(moving.starts_at)}
+        <button type="button" className={button} onClick={() => { setMoving(null); setSelected(null); }}>Esci dallo spostamento</button></div>}
+    </section>
+    {selected && <div role="region" aria-label="Conferma videochiamata" className="sticky top-2 z-10 rounded-lg border border-emerald-300 bg-white p-3 shadow-sm">
+      <p className="text-sm font-semibold">{people.get(selected.memberId)?.name} · {format(selected.startsAt)} · 30 min</p>
+      {!moving && !lead && <p className="mt-1 text-sm text-amber-800">Seleziona un lead prima di confermare.</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-green px-3 text-sm font-bold text-white disabled:opacity-50"
+          disabled={saving || (!moving && !lead)}
+          onClick={() => void submit(moving ? { action: "move", id: moving.id, startsAt: selected.startsAt, updatedAt: moving.updated_at }
+            : { action: "create", leadId: lead, ...selected })}><Video size={16} />{saving ? "Sincronizzazione..." : "Conferma"}</button>
+        <button type="button" className={button} disabled={saving} onClick={() => setSelected(null)}>Chiudi</button>
+      </div>
+    </div>}
+    {!schedule ? <p role="status" className="text-sm text-muted">{loadError ? "Settimana non caricata." : "Caricamento settimana..."}</p> : <>
+      <section aria-label="Appuntamenti della settimana" className="grid gap-2">
+        <h2 className="font-bold text-ink">Appuntamenti della settimana</h2>
+        {!schedule.calls.length && <p className="text-sm text-muted">Nessun appuntamento.</p>}
+        {schedule.calls.map(call => <div id={`call-${call.id}`} key={call.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b border-slate-200 py-2 target:bg-blue-50">
+          <div className="text-sm"><strong>{format(call.starts_at)} · {people.get(call.member_id ?? "")?.name ?? "Team"} · {names.get(call.owner_request_id ?? "") || call.owner_request_id?.slice(0, 8) || "Lead rimosso"}</strong>
+            {call.status !== "confirmed" && <p className="text-amber-800">{call.next_starts_at ? `Spostamento verso ${format(call.next_starts_at)}` : call.status === "cancelling" ? "Annullamento" : "Prenotazione"} in sincronizzazione</p>}
+          </div>
+          <div className="flex flex-wrap gap-2">{call.status === "confirmed" ? <>
+            {call.meet_url?.startsWith("https://meet.google.com/") && <a className={button} href={call.meet_url} target="_blank" rel="noreferrer"><Video size={16} /> Meet</a>}
+            <button className={button} type="button" disabled={saving || !call.member_id} onClick={() => { setMoving(call); setSelected(null); }}>Sposta</button>
+            <button className={button} type="button" disabled={saving || !call.member_id} onClick={() => {
+              if (window.confirm(demo ? "Annullare la videochiamata dimostrativa?" : "Annullare la videochiamata e aggiornare l'invito?")) void submit({ action: "cancel", id: call.id, updatedAt: call.updated_at });
+            }}>Annulla</button>
+          </> : <>
+            <button className={button} type="button" disabled={saving} onClick={() => void submit({ action: "retry", id: call.id, updatedAt: call.updated_at })}>Riprova</button>
+            {call.status === "creating" && <button className={button} type="button" disabled={saving} onClick={() => {
+              if (window.confirm("Annullare la videochiamata in sospeso?")) void submit({ action: "cancel", id: call.id, updatedAt: call.updated_at });
+            }}>Annulla</button>}
+          </>}</div>
+        </div>)}
+      </section>
+      <div className="grid grid-cols-7 gap-1 xl:hidden" aria-label="Giorno della settimana">
+        {days.map((day, i) => <button key={i} type="button" aria-pressed={i === dayIndex}
+          className={`min-h-11 rounded-md border text-xs font-semibold ${i === dayIndex ? "border-green bg-green text-white" : "border-slate-200 bg-white text-ink"}`}
+          onClick={() => setDayIndex(i)}>{day.toFormat("ccc")}<br />{day.day}</button>)}
+      </div>
+      <section aria-label="Disponibilita settimanale" className="grid min-w-0 divide-x divide-slate-200 border border-slate-200 xl:grid-cols-7">{days.map((_, i) => renderDay(i))}</section>
+    </>}
+  </div>;
+}

@@ -71,6 +71,7 @@ export default async function AdminAreaLayout({ children }: AdminAreaLayoutProps
         adminHomeHref={adminHomeHref}
         adminPermissions={adminPermissions}
         isSuperAdmin={session.isSuperAdmin}
+        isTeamMember={session.teamAccess?.status === "active" && !session.teamAccess.mustChangePassword}
       >
         {children}
       </AppAreaChrome>

@@ -1,0 +1,144 @@
+import "server-only";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { AdminApiError } from "@/lib/admin/auth";
+import { slotEnd, type Interval } from "./slots";
+
+export const googleScopes = ["openid", "https://www.googleapis.com/auth/calendar.events.freebusy", "https://www.googleapis.com/auth/calendar.app.created"];
+export const callbackPath = "/api/admin/video-calls/google/callback";
+
+export function googleConfig() {
+  const { VIDEO_GOOGLE_CLIENT_ID: id, VIDEO_GOOGLE_CLIENT_SECRET: secret, VIDEO_GOOGLE_ORIGIN: origin, VIDEO_GOOGLE_ENCRYPTION_KEY: raw } = process.env;
+  const key = Buffer.from(raw ?? "", "base64");
+  if (!id || !secret || !origin || key.length !== 32) throw new AdminApiError(503, "Collegamento Google non configurato.");
+  const base = new URL(origin);
+  if (base.protocol !== "https:" && base.hostname !== "localhost" && base.hostname !== "127.0.0.1") throw new AdminApiError(503, "Origine Google non valida.");
+  return { id, secret, key, origin: base.origin, redirect: base.origin + callbackPath };
+}
+
+export function seal(value: string, purpose: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", googleConfig().key, iv);
+  cipher.setAAD(Buffer.from(purpose));
+  return Buffer.concat([iv, cipher.update(value, "utf8"), cipher.final(), cipher.getAuthTag()]).toString("base64url");
+}
+
+export function open(value: string, purpose: string) {
+  const bytes = Buffer.from(value, "base64url");
+  const cipher = createDecipheriv("aes-256-gcm", googleConfig().key, bytes.subarray(0, 12));
+  cipher.setAAD(Buffer.from(purpose));
+  cipher.setAuthTag(bytes.subarray(-16));
+  return Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()]).toString("utf8");
+}
+
+class GoogleError extends Error {
+  constructor(readonly status: number) { super("Google Calendar non disponibile."); }
+}
+
+export async function oauthToken(params: Record<string, string>) {
+  const config = googleConfig();
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST", cache: "no-store", signal: AbortSignal.timeout(6000),
+    body: new URLSearchParams({ client_id: config.id, client_secret: config.secret, ...params }),
+  });
+  if (!response.ok) throw new GoogleError(response.status);
+  const token = await response.json() as { access_token: string; refresh_token?: string; scope?: string };
+  if (!token.access_token) throw new Error("Token Google mancante.");
+  return token;
+}
+
+export async function accessToken(memberId: string, encrypted: string) {
+  return (await oauthToken({ grant_type: "refresh_token", refresh_token: open(encrypted, memberId) })).access_token;
+}
+
+async function request<T>(url: string, token: string, method = "GET", data?: object): Promise<T> {
+  const response = await fetch(url, { method, cache: "no-store", signal: AbortSignal.timeout(6000),
+    headers: { Authorization: `Bearer ${token}`, ...(data ? { "Content-Type": "application/json" } : {}) },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  if (!response.ok) throw new GoogleError(response.status);
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+const api = "https://www.googleapis.com/calendar/v3";
+export function googleSubject(token: string) {
+  return request<{ sub: string }>("https://openidconnect.googleapis.com/v1/userinfo", token);
+}
+type GoogleCalendar = { id: string; conferenceProperties?: { allowedConferenceSolutionTypes?: string[] } };
+export async function videoGoogleCalendar(token: string, existingId?: string | null) {
+  const calendar = existingId
+    ? await request<GoogleCalendar>(api + "/calendars/" + encodeURIComponent(existingId), token)
+    : await request<GoogleCalendar>(api + "/calendars", token, "POST", { summary: "Videochiamate Lead Host", timeZone: "Europe/Rome" });
+  if (!calendar.id || !calendar.conferenceProperties?.allowedConferenceSolutionTypes?.includes("hangoutsMeet")) {
+    throw new Error("Google Meet non supportato da questo calendario.");
+  }
+  return calendar.id;
+}
+export async function googleBusy(token: string, timeMin: string, timeMax: string) {
+  // Read only the primary calendar's occupied intervals, never its events.
+  const result = await request<{ calendars?: Record<string, { busy?: Interval[]; errors?: unknown[] }> }>(
+    api + "/freeBusy", token, "POST", { timeMin, timeMax, items: [{ id: "primary" }] },
+  );
+  const calendar = Object.values(result.calendars ?? {})[0];
+  if (calendar?.errors?.length || !Array.isArray(calendar?.busy) ||
+    !calendar.busy.every(i => Number.isFinite(Date.parse(i.start)) && Date.parse(i.end) > Date.parse(i.start))) throw new Error("Disponibilita Google non verificabile.");
+  return calendar.busy;
+}
+
+type VideoEvent = {
+  start?: { dateTime?: string };
+  end?: { dateTime?: string };
+  attendees?: Array<{ email: string }>;
+  hangoutLink?: string;
+  status?: string;
+  conferenceData?: { createRequest?: { status?: { statusCode?: string } } };
+};
+const sameTime = (a: string | undefined, b: string) => Date.parse(a ?? "") === Date.parse(b);
+
+export async function syncGoogleEvent(token: string, calendar: string, call: {
+  id: string; operation_id: string; status: string; starts_at: string; next_starts_at: string | null; guest_email: string;
+}) {
+  const collection = api + "/calendars/" + encodeURIComponent(calendar) + "/events";
+  const id = call.id.replaceAll("-", "");
+  const url = collection + "/" + id;
+  const readEvent = () => request<VideoEvent>(url, token).catch(error => {
+    if (error instanceof GoogleError && error.status === 404) return null;
+    throw error;
+  });
+  if (call.status === "cancelling") {
+    try { await request(url + "?sendUpdates=all", token, "DELETE"); }
+    catch (error) {
+      if (!(error instanceof GoogleError) || ![404, 410].includes(error.status)) throw error;
+      // Distinguish an absent event from a calendar the account can no longer access.
+      await request(api + "/calendars/" + encodeURIComponent(calendar), token);
+    }
+    return null;
+  }
+  const start = call.next_starts_at ?? call.starts_at;
+  const end = slotEnd(start);
+  const time = { start: { dateTime: start }, end: { dateTime: end } };
+  let event = await readEvent();
+  if (!event && call.status === "creating") {
+    try {
+      event = await request<VideoEvent>(collection + "?conferenceDataVersion=1", token, "POST", {
+        id, summary: "Videochiamata Lead Host", transparency: "opaque", ...time,
+        conferenceData: { createRequest: { requestId: call.operation_id, conferenceSolutionKey: { type: "hangoutsMeet" } } },
+      });
+    } catch (error) {
+      if (!(error instanceof GoogleError) || error.status !== 409) throw error;
+      event = await readEvent();
+    }
+  }
+  if (!event || event.status === "cancelled") throw new Error("Evento Google non disponibile.");
+  if (!event.hangoutLink && event.conferenceData?.createRequest?.status?.statusCode === "pending") {
+    await new Promise(resolve => setTimeout(resolve, 750));
+    event = (await readEvent()) ?? event;
+  }
+  if (!event.hangoutLink?.startsWith("https://meet.google.com/")) throw new Error("Link Meet non disponibile.");
+  if (!sameTime(event.start?.dateTime, start) || !sameTime(event.end?.dateTime, end) ||
+      !event.attendees?.some(a => a.email.toLowerCase() === call.guest_email.toLowerCase())) {
+    await request(url + "?conferenceDataVersion=1&sendUpdates=all", token, "PATCH", {
+      ...time, attendees: [{ email: call.guest_email }], guestsCanInviteOthers: false,
+    });
+  }
+  return event.hangoutLink;
+}

@@ -19,7 +19,7 @@ export function AdminAccessBoundary({ children }: { children: ReactNode }) {
   const isProfilePage = pathname.startsWith("/admin/profilo");
   const isTeamPage = pathname.startsWith("/admin/team");
   const isEarningsPage = pathname.startsWith("/admin/i-miei-guadagni");
-  const isCalendarPage = pathname === "/admin/presenze" && session.roles.includes("team_member");
+  const isCalendarPage = (pathname === "/admin/presenze" || pathname === "/admin/videochiamate") && session.roles.includes("team_member");
   const canAccess =
     session.isSuperAdmin ||
     isProfilePage ||

@@ -1,5 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -36,6 +38,7 @@ import { MarketplacePromotionControl } from "@/components/marketplace-promotion-
 import { useMarketplacePromotions } from "@/components/use-marketplace-promotions";
 import { useAppSession } from "@/components/app-session-provider";
 import type { AdminLeadRecord } from "@/lib/admin/lead-records";
+
 import type { AdminLeadListRecord } from "@/lib/admin/lead-list-records";
 import type { LeadPipelineRecord, LeadPipelineStage } from "@/lib/admin/lead-pipeline-records";
 import {
@@ -50,6 +53,8 @@ import {
   getMissingLeadFields,
   type MissingLeadField,
 } from "@/lib/owner-requests/completeness";
+
+const LeadVideoCall = dynamic(() => import("@/components/team-video-calendar").then(m => m.LeadVideoCall));
 
 type AdminLeadsResponse = {
   records: (AdminLeadRecord | AdminLeadListRecord | LeadPipelineRecord)[];
@@ -109,7 +114,7 @@ type PrimeTarget = {
   } | null;
 };
 
-export function AdminLeadsConsole() {
+export function AdminLeadsConsole({ showVideoCalls = false }: { showVideoCalls?: boolean }) {
   const session = useAppSession();
   const canManageLeads =
     Boolean(session.isSuperAdmin) ||
@@ -1059,6 +1064,7 @@ export function AdminLeadsConsole() {
           <div className="min-h-full bg-paper p-4 sm:rounded-xl sm:p-6 lg:mx-auto lg:max-w-6xl lg:p-8">
             {selectedRecord ? <LeadDetailPanel
               record={selectedRecord}
+              showVideoCalls={showVideoCalls && Boolean(detailRecord)}
               canManage={canManageLeads}
               canManuallyPublishTelegram={canManuallyPublishTelegram}
               canPublishToPrime={canPublishToPrime}
@@ -1156,6 +1162,7 @@ export function AdminLeadsConsole() {
 
 function LeadDetailPanel({
   record,
+  showVideoCalls,
   canManage,
   canManuallyPublishTelegram,
   canPublishToPrime,
@@ -1177,6 +1184,7 @@ function LeadDetailPanel({
   actionLoading,
 }: {
   record: AdminLeadRecord;
+  showVideoCalls: boolean;
   canManage: boolean;
   canManuallyPublishTelegram: boolean;
   canPublishToPrime: boolean;
@@ -1244,6 +1252,7 @@ function LeadDetailPanel({
         </div>
       </div>
 
+      {showVideoCalls && <LeadVideoCall key={record.ownerRequestId} leadId={record.ownerRequestId} />}
       {canManage && record.requestStatus === "to_verify" ? <AdminLeadPipelineMove
         key={`pipeline-move-${record.ownerRequestId}`} currentStageId={record.reviewPipelineStageId} disabled={isBusy}
         onMove={(stageId) => onPipelineMove(record, stageId)} /> : null}

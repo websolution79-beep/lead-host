@@ -1,0 +1,23 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { AdminApiError } from "@/lib/admin/auth";
+import { createServiceSupabaseClient } from "@/lib/supabase/server";
+
+export const videoCallsEnabled = () => process.env.TEAM_VIDEO_CALLS_ENABLED === "true";
+export const videoCallsDemoEnabled = () => !videoCallsEnabled() && process.env.TEAM_VIDEO_CALLS_DEMO === "true";
+export function assertVideoCallsEnabled() {
+  if (!videoCallsEnabled()) throw new AdminApiError(404, "Videochiamate non disponibili.");
+}
+export const videoDb = () => createServiceSupabaseClient() as unknown as SupabaseClient;
+export const privateHeaders = { "Cache-Control": "private, no-store" };
+export type Host = {
+  member_id: string; enabled: boolean; google_subject: string | null;
+  google_calendar_id: string | null; google_refresh_secret: string | null;
+};
+export type VideoCall = {
+  id: string; owner_request_id: string | null; member_id: string | null; guest_email: string;
+  starts_at: string; next_starts_at: string | null; status: string; meet_url: string | null;
+  operation_id: string; lease_until: string | null; updated_at: string;
+};
+export const publicCall = ({ id, owner_request_id, member_id, starts_at, next_starts_at, status, meet_url, updated_at }: VideoCall) =>
+  ({ id, owner_request_id, member_id, starts_at, next_starts_at, status, meet_url, updated_at });

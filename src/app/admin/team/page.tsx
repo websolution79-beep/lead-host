@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { AdminTeamConsole } from "@/components/admin-team-console";
 import { getServerSessionProfile } from "@/lib/auth/server-session";
+import { videoCallsEnabled } from "@/lib/video-calls/server";
 
 export default async function AdminTeamPage() {
   const session = await getServerSessionProfile();
@@ -12,7 +13,7 @@ export default async function AdminTeamPage() {
 
   return (
     <AppShell section="admin" eyebrow="Configurazione" title="Team e permessi">
-      <AdminTeamConsole />
+      <AdminTeamConsole showVideoCalls={videoCallsEnabled()} />
     </AppShell>
   );
 }

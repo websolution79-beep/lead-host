@@ -9,6 +9,11 @@ import { createPublicSupabaseClient } from "@/lib/supabase/client";
 const today = () => DateTime.now().setZone(TEAM_TIME_ZONE).setLocale("it");
 const format = (s: string) => DateTime.fromISO(s, { zone: TEAM_TIME_ZONE }).setLocale("it").toFormat("ccc d LLL, HH:mm");
 const button = "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-ink hover:border-emerald-500 disabled:opacity-50";
+const availableStyle = "border border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100";
+const bookingStyle = (confirmed: boolean) => confirmed
+  ? "bg-blue-800 text-white"
+  : "bg-amber-100 text-amber-950";
+const bookingLabel = (confirmed: boolean) => confirmed ? "Prenotata" : "Da confermare";
 type Person = { id: string; name: string; active: boolean; enabled: boolean; connected: boolean };
 type Call = { id: string; owner_request_id: string | null; member_id: string | null; status: string; meet_url: string | null; starts_at: string; next_starts_at: string | null; updated_at: string };
 type Lead = { owner_request_id: string; first_name: string | null; last_name: string | null };
@@ -120,6 +125,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
   const day = initialDay ? DateTime.fromISO(initialDay, { zone: TEAM_TIME_ZONE }).setLocale("it") : today();
   const [week, setWeek] = useState(() => day.startOf("week"));
   const [dayIndex, setDayIndex] = useState(() => day.weekday - 1);
+  const [view, setView] = useState<"week" | "day">("week");
   const [liveSchedule, setSchedule] = useState<Schedule | null>(null);
   const [demoCalls, setDemoCalls] = useState<Call[]>([]);
   const [version, reload] = useState(0);
@@ -138,6 +144,9 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
   const date = week.toISODate()!;
   const days = Array.from({ length: 7 }, (_, i) => week.plus({ days: i }));
   const schedule = demo ? demoSchedule(date, demoCalls) : liveSchedule;
+  const visibleCalls = (schedule?.calls ?? []).filter(call => view === "week" ||
+    [call.starts_at, call.next_starts_at].some(time => time &&
+      DateTime.fromISO(time, { zone: TEAM_TIME_ZONE }).toISODate() === days[dayIndex].toISODate()));
   useEffect(() => {
     if (demo) return;
     const controller = new AbortController();
@@ -204,7 +213,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
     setSchedule(null); setSelected(null); setLoadError(""); setWeek(week.plus({ weeks: offset }));
   }
   function renderDay(i: number) {
-    return <div className={`${i === dayIndex ? "block" : "hidden"} min-w-0 xl:row-span-[23] xl:grid xl:grid-rows-subgrid`} key={i}>
+    return <div className={`min-w-0 ${view === "week" ? "row-span-[23] grid grid-rows-subgrid" : ""}`} key={i}>
       <h2 className="border-b border-slate-200 bg-slate-50 p-2 text-center text-sm font-bold text-ink">{days[i].toFormat("ccc d LLL")}</h2>
       {Array.from({ length: 22 }, (_, n) => {
         const time = days[i].set({ hour: 9 + Math.floor(n / 2), minute: n % 2 * 30 });
@@ -212,12 +221,13 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
         return <div className="min-h-16 border-b border-slate-200 p-1.5" key={n}>
           <div className="text-xs font-medium text-slate-600">{time.toFormat("HH:mm")}</div>
           <div className="mt-1 flex flex-wrap gap-1">{free.map(id =>
-            <button type="button" className="min-h-9 min-w-0 max-w-full break-words rounded-md bg-emerald-50 px-2 py-1 text-left text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
+            <button type="button" className={`min-h-9 min-w-0 max-w-full break-words rounded-md px-2 py-1 text-left text-xs font-semibold ${availableStyle}`}
               onClick={() => { setError(""); setSelected({ memberId: id, startsAt: time.toUTC().toISO()! }); }} key={id}>{people.get(id)?.name}</button>,
           )}</div>
           {booked.get(time.toUTC().toISO()!)?.map(call => <a key={call.id} href={`#call-${call.id}`}
-            className={`mt-1 flex min-h-9 items-center gap-1 break-words rounded-md px-2 py-1 text-xs font-semibold ${call.status === "confirmed" ? "bg-blue-50 text-blue-900" : "bg-amber-50 text-amber-900"}`}>
-            <Video size={13} className="shrink-0" />{people.get(call.member_id ?? "")?.name ?? "Team"}
+            className={`mt-1 flex min-h-9 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold hover:underline ${bookingStyle(call.status === "confirmed")}`}>
+            <Video size={13} className="shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">{people.get(call.member_id ?? "")?.name ?? "Team"}<br />{bookingLabel(call.status === "confirmed")}</span>
           </a>)}
         </div>;
       })}
@@ -234,6 +244,13 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
         <button type="button" className={button} aria-label="Settimana successiva" title="Settimana successiva" onClick={() => navigate(1)}><ChevronRight size={17} /></button>
         <span className="flex items-center gap-2 text-sm font-bold text-ink"><CalendarDays size={17} />{week.toFormat("d LLL yyyy")} - {days[6].toFormat("d LLL yyyy")}</span>
         <button type="button" className={button} aria-label="Aggiorna disponibilita" title="Aggiorna disponibilita" onClick={() => reload(n => n + 1)}><RefreshCw size={16} /></button>
+      </div>
+      <div role="group" aria-label="Vista calendario" className="inline-flex gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+        {([["week", "Settimana"], ["day", "Giorno"]] as const).map(([mode, label]) =>
+          <button type="button" key={mode} aria-pressed={view === mode}
+            className={`min-h-10 rounded-md px-3 text-sm font-semibold ${view === mode ? "bg-green text-white" : "text-slate-700 hover:bg-white"}`}
+            onClick={() => setView(mode)}>{label}</button>,
+        )}
       </div>
       {schedule?.viewer.memberId && (schedule.viewer.connected ?
         <div className="flex flex-wrap gap-2"><button type="button" className={button} onClick={connectGoogle}>Ricollega Google</button>
@@ -288,11 +305,13 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
       </div>
     </div>}
     {!schedule ? <p role="status" className="text-sm text-muted">{loadError ? "Settimana non caricata." : "Caricamento settimana..."}</p> : <>
-      <section aria-label="Appuntamenti della settimana" className="grid gap-2">
-        <h2 className="font-bold text-ink">Appuntamenti della settimana</h2>
-        {!schedule.calls.length && <p className="text-sm text-muted">Nessun appuntamento.</p>}
-        {schedule.calls.map(call => <div id={`call-${call.id}`} key={call.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b border-slate-200 py-2 target:bg-blue-50">
-          <div className="text-sm"><strong>{format(call.starts_at)} · {people.get(call.member_id ?? "")?.name ?? "Team"} · {names.get(call.owner_request_id ?? "") || call.owner_request_id?.slice(0, 8) || "Lead rimosso"}</strong>
+      <section aria-labelledby="team-video-appointments" className="grid gap-2">
+        <h2 id="team-video-appointments" className="font-bold text-ink">{view === "week" ? "Appuntamenti della settimana" : "Appuntamenti del giorno"}</h2>
+        {!visibleCalls.length && <p className="text-sm text-muted">Nessun appuntamento.</p>}
+        {visibleCalls.map(call => <div id={`call-${call.id}`} key={call.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b border-slate-200 py-2 target:bg-blue-50">
+          <div className="min-w-0 text-sm">
+            <span className={`mb-1 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold ${bookingStyle(call.status === "confirmed")}`}><Video size={13} aria-hidden="true" />{bookingLabel(call.status === "confirmed")}</span>
+            <strong className="block break-words">{format(call.starts_at)} · {people.get(call.member_id ?? "")?.name ?? "Team"} · {names.get(call.owner_request_id ?? "") || call.owner_request_id?.slice(0, 8) || "Lead rimosso"}</strong>
             {call.status !== "confirmed" && <p className="text-amber-800">{call.next_starts_at ? `Spostamento verso ${format(call.next_starts_at)}` : call.status === "cancelling" ? "Annullamento" : "Prenotazione"} in sincronizzazione</p>}
           </div>
           <div className="flex flex-wrap gap-2">{call.status === "confirmed" ? <>
@@ -309,12 +328,18 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
           </>}</div>
         </div>)}
       </section>
-      <div className="grid grid-cols-7 gap-1 xl:hidden" aria-label="Giorno della settimana">
+      {view === "day" && <div className="grid grid-cols-7 gap-1" role="group" aria-label="Giorno della settimana">
         {days.map((day, i) => <button key={i} type="button" aria-pressed={i === dayIndex}
           className={`min-h-11 rounded-md border text-xs font-semibold ${i === dayIndex ? "border-green bg-green text-white" : "border-slate-200 bg-white text-ink"}`}
           onClick={() => setDayIndex(i)}>{day.toFormat("ccc")}<br />{day.day}</button>)}
-      </div>
-      <section aria-label="Disponibilita settimanale" className="grid min-w-0 divide-x divide-slate-200 border border-slate-200 xl:grid-cols-7">{days.map((_, i) => renderDay(i))}</section>
+      </div>}
+      <section aria-label={view === "week" ? "Disponibilità settimanale" : "Disponibilità giornaliera"}
+        className="min-w-0 overflow-x-auto rounded-lg border border-slate-200"
+        tabIndex={view === "week" ? 0 : undefined}>
+        {view === "week" ? <div className="grid min-w-[56rem] grid-cols-7 divide-x divide-slate-200">
+          {days.map((_, i) => renderDay(i))}
+        </div> : renderDay(dayIndex)}
+      </section>
     </>}
   </div>;
 }

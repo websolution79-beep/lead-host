@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { getServerSessionProfile } from "@/lib/auth/server-session";
 import { assertVideoCallsEnabled, videoDb, videoPilotFor } from "@/lib/video-calls/server";
-import { callbackPath, videoGoogleCalendar, googleBusy, googleConfig, googleScopes, googleEmailScope, googleSubject, oauthToken, open, seal } from "@/lib/video-calls/google";
+import { callbackPath, videoGoogleCalendar, googleBusy, googleConfig, googleScopes, googleEmailScope, googleSubject, oauthToken, open, seal, GoogleError } from "@/lib/video-calls/google";
 
 const cookie = "leadhost_video_google";
 type State = { nonce: string; verifier: string; profileId: string; exp: number };
@@ -19,6 +19,15 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (pilot && session.profile.email.toLowerCase() !== pilot.member) return new NextResponse(null, { status: 403 });
   const memberId = session.teamAccess.memberId;
   const settings = new URL("/admin/videochiamate", request.url);
+  let step = "config";
+  function finish(result: string) {
+    settings.searchParams.set("google", result);
+    const response = NextResponse.redirect(settings);
+    response.cookies.set(cookie, "", { path: callbackPath, maxAge: 0 });
+    response.headers.set("Cache-Control", "private, no-store");
+    response.headers.set("Referrer-Policy", "no-referrer");
+    return response;
+  }
   try {
     const config = googleConfig();
     if (request.nextUrl.origin !== config.origin) return new NextResponse(null, { status: 400 });
@@ -37,46 +46,55 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       response.cookies.set(cookie, seal(JSON.stringify(state), "video-oauth"), {
         httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "lax", maxAge: 600, path: callbackPath,
       });
+      response.headers.set("Cache-Control", "private, no-store");
       return response;
     }
     if (action !== "callback") return new NextResponse(null, { status: 404 });
+    step = "state";
     const encoded = request.cookies.get(cookie)?.value;
     const code = request.nextUrl.searchParams.get("code");
-    if (!encoded || !code) throw new Error("OAuth non completato.");
+    if (!encoded) throw new Error("Cookie OAuth non disponibile.");
     const state = JSON.parse(open(encoded, "video-oauth")) as State;
     if (state.exp < Date.now() || state.profileId !== session.profile.id || state.nonce !== request.nextUrl.searchParams.get("state")) throw new Error("OAuth non valido.");
+    if (request.nextUrl.searchParams.get("error") === "access_denied") return finish("permission");
+    if (!code) throw new Error("Codice OAuth mancante.");
+    step = "token";
     const token = await oauthToken({ grant_type: "authorization_code", code, code_verifier: state.verifier, redirect_uri: config.redirect });
-    if (!token.refresh_token || !googleScopes.slice(1).every(scope => token.scope?.split(" ").includes(scope))) throw new Error("Permessi Google mancanti.");
+    if (!googleScopes.slice(1).every(scope => token.scope?.split(/\s+/).includes(scope))) return finish("permission");
+    if (!token.refresh_token) return finish("offline");
+    step = "identity";
     const { sub, email, email_verified } = await googleSubject(token.access_token);
     if (!sub) throw new Error("Account Google non verificabile.");
     if (pilot && (!email_verified || email?.toLowerCase() !== pilot.member)) {
-      settings.searchParams.set("google", "pilot-account");
-      const response = NextResponse.redirect(settings);
-      response.cookies.set(cookie, "", { path: callbackPath, maxAge: 0 });
-      return response;
+      return finish("pilot-account");
     }
     const db = videoDb();
+    step = "storage";
     const existing = await db.from("team_video_hosts").select("google_subject,google_calendar_id").eq("member_id", memberId).maybeSingle();
     const duplicate = await db.from("team_video_hosts").select("member_id").eq("google_subject", sub).neq("member_id", memberId).maybeSingle();
-    if (existing.error || duplicate.error || duplicate.data || (existing.data?.google_subject && existing.data.google_subject !== sub)) {
-      settings.searchParams.set("google", "account");
-    } else {
-      const now = new Date();
-      await googleBusy(token.access_token, now.toISOString(), new Date(now.getTime() + 60_000).toISOString());
-      const calendar = await videoGoogleCalendar(token.access_token, existing.data?.google_calendar_id);
-      const result = await db.from("team_video_hosts").upsert({
-        member_id: memberId, google_subject: sub, google_calendar_id: calendar,
-        google_refresh_secret: seal(token.refresh_token, memberId),
-      });
-      if (result.error) throw result.error;
-      settings.searchParams.set("google", "connected");
-    }
-  } catch {
-    settings.searchParams.set("google", "error");
+    if (existing.error || duplicate.error) throw existing.error ?? duplicate.error;
+    if (duplicate.data || (existing.data?.google_subject && existing.data.google_subject !== sub)) return finish("account");
+    step = "availability";
+    const now = new Date();
+    await googleBusy(token.access_token, now.toISOString(), new Date(now.getTime() + 60_000).toISOString());
+    step = "calendar";
+    const calendar = await videoGoogleCalendar(token.access_token, existing.data?.google_calendar_id);
+    if (calendar.meetUnsupported && existing.data?.google_calendar_id) return finish("meet");
+    step = "storage";
+    const result = await db.from("team_video_hosts").upsert({
+      member_id: memberId, google_subject: sub, google_calendar_id: calendar.id,
+      google_refresh_secret: calendar.meetUnsupported ? null : seal(token.refresh_token, memberId),
+    });
+    if (result.error) throw result.error;
+    return finish(calendar.meetUnsupported ? "meet" : "connected");
+  } catch (error) {
+    // Never log Google's response, callback URL, tokens, state, or account details.
+    const provider = error instanceof GoogleError ? error : null;
+    console.warn("video_google_connect_failed", { step, status: provider?.status, oauthCode: provider?.oauthCode });
+    if (provider?.oauthCode === "invalid_client" || provider?.oauthCode === "unauthorized_client") return finish("client");
+    if (provider?.oauthCode === "invalid_grant") return finish("state");
+    return finish(step);
   }
-  const response = NextResponse.redirect(settings);
-  response.cookies.set(cookie, "", { path: callbackPath, maxAge: 0 });
-  return response;
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ action: string }> }) {

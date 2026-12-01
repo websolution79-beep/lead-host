@@ -8,7 +8,10 @@ export const googleEmailScope = "https://www.googleapis.com/auth/userinfo.email"
 export const callbackPath = "/api/admin/video-calls/google/callback";
 
 export function googleConfig() {
-  const { VIDEO_GOOGLE_CLIENT_ID: id, VIDEO_GOOGLE_CLIENT_SECRET: secret, VIDEO_GOOGLE_ORIGIN: origin, VIDEO_GOOGLE_ENCRYPTION_KEY: raw } = process.env;
+  const id = process.env.VIDEO_GOOGLE_CLIENT_ID?.trim();
+  const secret = process.env.VIDEO_GOOGLE_CLIENT_SECRET?.trim();
+  const origin = process.env.VIDEO_GOOGLE_ORIGIN?.trim();
+  const raw = process.env.VIDEO_GOOGLE_ENCRYPTION_KEY;
   const key = Buffer.from(raw ?? "", "base64");
   if (!id || !secret || !origin || key.length !== 32) throw new AdminApiError(503, "Collegamento Google non configurato.");
   const base = new URL(origin);
@@ -31,8 +34,8 @@ export function open(value: string, purpose: string) {
   return Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()]).toString("utf8");
 }
 
-class GoogleError extends Error {
-  constructor(readonly status: number) { super("Google Calendar non disponibile."); }
+export class GoogleError extends Error {
+  constructor(readonly status: number, readonly oauthCode?: "invalid_client" | "invalid_grant" | "unauthorized_client") { super("Google Calendar non disponibile."); }
 }
 
 export async function oauthToken(params: Record<string, string>) {
@@ -41,7 +44,12 @@ export async function oauthToken(params: Record<string, string>) {
     method: "POST", cache: "no-store", signal: AbortSignal.timeout(6000),
     body: new URLSearchParams({ client_id: config.id, client_secret: config.secret, ...params }),
   });
-  if (!response.ok) throw new GoogleError(response.status);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const code = body?.error;
+    throw new GoogleError(response.status,
+      code === "invalid_client" || code === "invalid_grant" || code === "unauthorized_client" ? code : undefined);
+  }
   const token = await response.json() as { access_token: string; refresh_token?: string; scope?: string };
   if (!token.access_token) throw new Error("Token Google mancante.");
   return token;
@@ -69,10 +77,10 @@ export async function videoGoogleCalendar(token: string, existingId?: string | n
   const calendar = existingId
     ? await request<GoogleCalendar>(api + "/calendars/" + encodeURIComponent(existingId), token)
     : await request<GoogleCalendar>(api + "/calendars", token, "POST", { summary: "Videochiamate Lead Host", timeZone: "Europe/Rome" });
-  if (!calendar.id || !calendar.conferenceProperties?.allowedConferenceSolutionTypes?.includes("hangoutsMeet")) {
-    throw new Error("Google Meet non supportato da questo calendario.");
-  }
-  return calendar.id;
+  if (!calendar.id) throw new Error("Identificativo calendario mancante.");
+  // Calendar may omit this optional capability field. Verify Meet at event creation in that case.
+  const conferences = calendar.conferenceProperties?.allowedConferenceSolutionTypes;
+  return { id: calendar.id, meetUnsupported: Array.isArray(conferences) && !conferences.includes("hangoutsMeet") };
 }
 export async function googleBusy(token: string, timeMin: string, timeMax: string) {
   // Read only the primary calendar's occupied intervals, never its events.

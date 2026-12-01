@@ -23,6 +23,22 @@ type Schedule = {
 };
 const nameOf = (lead?: Lead) => [lead?.first_name, lead?.last_name].filter(Boolean).join(" ");
 const connectGoogle = () => window.location.assign("/api/admin/video-calls/google/connect");
+const googleConnectionErrors = new Map([
+  ["account", "Ricollega lo stesso account Google e verifica che non sia gia collegato a un collega."],
+  ["pilot-account", "Seleziona l'account Google indicato per il collaudo."],
+  ["permission", "Permessi Google incompleti: ricollega il calendario e autorizza entrambe le voci di Google Calendar."],
+  ["offline", "Google non ha mantenuto l'autorizzazione. Ricollega il calendario dalla stessa scheda."],
+  ["state", "La richiesta di collegamento non e piu valida. Riprova dalla stessa scheda in cui hai aperto Lead Host."],
+  ["client", "Google ha rifiutato la configurazione OAuth. L'amministratore deve verificare le credenziali su Vercel."],
+  ["token", "Google non ha confermato il collegamento. Riprova dalla stessa scheda."],
+  ["config", "Configurazione del collegamento Google non disponibile. Contatta l'amministratore."],
+  ["identity", "Google non ha confermato l'identita dell'account selezionato."],
+  ["availability", "Google non ha consentito la verifica delle fasce occupate del calendario principale."],
+  ["calendar", "Google non ha completato la creazione o la verifica del calendario Lead Host."],
+  ["storage", "Lead Host non ha potuto salvare il collegamento. Contatta l'amministratore prima di riprovare."],
+  ["meet", "Google Meet non risulta disponibile sul calendario Lead Host di questo account."],
+  ["error", "Collegamento Google non completato."],
+]);
 const demoLead = "3ab23304-5bc5-412a-84b4-9f7d26801646";
 const demoRoster = ["Anna Demo", "Luca Demo", "Sara Demo"].map((name, i) => ({
   id: `demo-member-${i}`, name, enabled: true, connected: false, active: true,
@@ -137,9 +153,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
   const [selected, setSelected] = useState<{ memberId: string; startsAt: string } | null>(null);
   const [moving, setMoving] = useState<Call | null>(null);
   const [feedback, setFeedback] = useState(googleResult === "connected" ? "Google Calendar collegato." : "");
-  const [error, setError] = useState(googleResult === "account" ? "Ricollega lo stesso account Google e verifica che non sia gia collegato a un collega."
-    : googleResult === "pilot-account" ? "Seleziona l'account Google indicato per il collaudo."
-      : googleResult === "error" ? "Collegamento Google non completato." : "");
+  const [error, setError] = useState(() => googleConnectionErrors.get(googleResult ?? "") ?? "");
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const date = week.toISODate()!;

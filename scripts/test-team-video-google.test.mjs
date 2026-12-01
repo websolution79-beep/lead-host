@@ -86,3 +86,17 @@ test("FreeBusy reads no personal events, detects per-calendar errors, and tokens
   assert.equal(g.open(sealed, "member-a"), "refresh-private");
   assert.throws(() => g.open(sealed, "member-b"));
 });
+
+test("OAuth distinguishes wrong credentials without surfacing Google's response; Meet metadata is optional", async () => {
+  const g = await loadGoogle(async url => {
+    if (url.includes("oauth2.googleapis.com")) return Response.json({ error: "invalid_client", error_description: "do not log response" }, { status: 401 });
+    if (url.endsWith("/unsupported")) return Response.json({ id: "unsupported", conferenceProperties: { allowedConferenceSolutionTypes: [] } });
+    return Response.json({ id: "secondary" });
+  });
+  await assert.rejects(g.oauthToken({ code: "demo" }), error =>
+    error.status === 401 && error.oauthCode === "invalid_client" && !error.message.includes("do not log"));
+  const created = await g.videoGoogleCalendar("token");
+  assert.equal(created.id, "secondary");
+  assert.equal(created.meetUnsupported, false);
+  assert.equal((await g.videoGoogleCalendar("token", "unsupported")).meetUnsupported, true);
+});

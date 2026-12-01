@@ -30,8 +30,10 @@ export type Host = {
 };
 export type VideoCall = {
   id: string; owner_request_id: string | null; member_id: string | null; guest_email: string;
+  guest_name: string | null; guest_phone: string | null;
   starts_at: string; next_starts_at: string | null; status: string; meet_url: string | null;
   operation_id: string; lease_until: string | null; updated_at: string;
 };
-export const publicCall = ({ id, owner_request_id, member_id, starts_at, next_starts_at, status, meet_url, updated_at }: VideoCall) =>
-  ({ id, owner_request_id, member_id, starts_at, next_starts_at, status, meet_url, updated_at });
+export const publicCall = ({ id, owner_request_id, member_id, guest_name, guest_email, guest_phone, starts_at, next_starts_at, status, meet_url, updated_at }: VideoCall) =>
+  ({ id, owner_request_id, member_id, starts_at, next_starts_at, status, meet_url, updated_at,
+    ...(!owner_request_id && guest_name ? { guest_name, guest_email, guest_phone } : {}) });

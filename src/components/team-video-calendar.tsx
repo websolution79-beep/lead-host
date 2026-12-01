@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DateTime } from "luxon";
 import { CalendarDays, ChevronLeft, ChevronRight, Copy, RefreshCw, Video } from "lucide-react";
 import { TEAM_TIME_ZONE } from "@/lib/team-calendar";
@@ -15,7 +15,14 @@ const bookingStyle = (confirmed: boolean) => confirmed
   : "bg-amber-100 text-amber-950";
 const bookingLabel = (confirmed: boolean) => confirmed ? "Prenotata" : "Da confermare";
 type Person = { id: string; name: string; active: boolean; enabled: boolean; connected: boolean };
-type Call = { id: string; owner_request_id: string | null; member_id: string | null; status: string; meet_url: string | null; starts_at: string; next_starts_at: string | null; updated_at: string };
+type Call = { id: string; owner_request_id: string | null; member_id: string | null; guest_name?: string | null;
+  guest_email?: string; guest_phone?: string | null; status: string; meet_url: string | null; starts_at: string; next_starts_at: string | null; updated_at: string };
+const emptyGuest = { firstName: "", lastName: "", email: "", phone: "" };
+type Slot = { memberId: string; startsAt: string };
+type AppointmentCommand = ({ action: "create"; leadId: string } & Slot)
+  | ({ action: "create-manual"; guest: typeof emptyGuest } & Slot)
+  | { action: "move"; id: string; startsAt: string; updatedAt: string }
+  | { action: "cancel" | "retry"; id: string; updatedAt: string };
 type Lead = { owner_request_id: string; first_name: string | null; last_name: string | null };
 type Schedule = {
   roster: Person[]; calls: Call[]; availability: { memberId: string; verified: boolean; free: string[] }[];
@@ -227,17 +234,20 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
   const [demoCalls, setDemoCalls] = useState<Call[]>([]);
   const [version, reload] = useState(0);
   const [lead, setLead] = useState(demo || pilot ? demoLead : initialLead ?? "");
+  const [manual, setManual] = useState(false);
+  const [guest, setGuest] = useState(emptyGuest);
   const [search, setSearch] = useState("");
   const [matches, setMatches] = useState<Lead[]>([]);
   const [searchError, setSearchError] = useState("");
   const [memberFilter, setMemberFilter] = useState("");
-  const [selected, setSelected] = useState<{ memberId: string; startsAt: string } | null>(null);
+  const [selected, setSelected] = useState<Slot | null>(null);
   const [moving, setMoving] = useState<Call | null>(null);
   const [feedback, setFeedback] = useState(googleResult === "connected" ? "Google Calendar collegato." : "");
   const [error, setError] = useState(() => googleConnectionErrors.get(googleResult ?? "") ?? "");
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const [calendarSettingsOpen, setCalendarSettingsOpen] = useState(googleResult === "calendars-connected");
+  const manualForm = useRef<HTMLFormElement>(null);
   const date = week.toISODate()!;
   const days = Array.from({ length: 7 }, (_, i) => week.plus({ days: i }));
   const schedule = demo ? demoSchedule(date, demoCalls) : liveSchedule;
@@ -253,7 +263,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
     return () => controller.abort();
   }, [api, date, version, moving, demo]);
   useEffect(() => {
-    if (demo || !canSearch || search.trim().length < 2) return;
+    if (demo || manual || !canSearch || search.trim().length < 2) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
       api("?leadSearch=" + encodeURIComponent(search), undefined, controller.signal)
@@ -261,7 +271,10 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
         .catch(e => { if (!controller.signal.aborted) setSearchError(e.message); });
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [api, canSearch, search, demo]);
+  }, [api, canSearch, search, demo, manual]);
+  useEffect(() => {
+    if (selected && manual && !moving) manualForm.current?.scrollIntoView({ block: "nearest" });
+  }, [selected, manual, moving]);
 
   const people = new Map((schedule?.roster ?? []).map(m => [m.id, m]));
   const names = new Map((schedule?.names ?? []).map(l => [l.owner_request_id, nameOf(l)]));
@@ -280,11 +293,13 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
     if (moving ? moving.member_id !== entry.memberId : memberFilter && memberFilter !== entry.memberId) continue;
     for (const time of entry.free) slots.set(time, [...(slots.get(time) ?? []), entry.memberId]);
   }
-  async function submit(body: { action: string; id?: string; memberId?: string; startsAt?: string; leadId?: string; updatedAt?: string }) {
+  async function submit(body: AppointmentCommand) {
     if (demo) {
       const stamp = new Date().toISOString();
-      if (body.action === "create" && body.memberId && body.startsAt) {
-        const call: Call = { id: crypto.randomUUID(), owner_request_id: demoLead, member_id: body.memberId,
+      if (body.action === "create" || body.action === "create-manual") {
+        const call: Call = { id: crypto.randomUUID(), owner_request_id: body.action === "create" ? demoLead : null, member_id: body.memberId,
+          ...(body.action === "create-manual" ? { guest_name: `${body.guest.firstName.trim()} ${body.guest.lastName.trim()}`,
+            guest_email: body.guest.email.trim(), guest_phone: body.guest.phone.trim() } : {}),
           starts_at: body.startsAt, status: "confirmed", next_starts_at: null, meet_url: null, updated_at: stamp };
         setDemoCalls(items => items.some(item => item.starts_at === call.starts_at) ? items : [...items, call]);
       } else if (body.action === "move" && body.startsAt) {
@@ -294,12 +309,14 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
       } else if (body.action === "cancel") {
         setDemoCalls(items => items.filter(item => item.id !== body.id));
       }
+      if (body.action === "create-manual") setGuest(emptyGuest);
       setSelected(null); setMoving(null); setError(""); setFeedback("Simulazione aggiornata. Nessun invito inviato.");
       return;
     }
     setSaving(true); setError(""); setFeedback("");
     try {
       const result = await api("", body);
+      if (body.action === "create-manual") setGuest(emptyGuest);
       setSelected(null); setMoving(null);
       setFeedback(result.pending ? "Sincronizzazione in sospeso. Usa Riprova sull'appuntamento." : "Calendario aggiornato.");
       reload(n => n + 1);
@@ -372,8 +389,18 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
     {(error || loadError) && <p role="alert" className="text-sm font-semibold text-red-700">{error || loadError}</p>}
     {unresolved.length > 0 && <p className="text-sm text-amber-800">Disponibilita non verificabile: {unresolved.join(", ")}.</p>}
     <section className="grid gap-3 border-y border-slate-200 py-3">
+      {!moving && <fieldset className="flex flex-wrap gap-2" disabled={saving}>
+        <legend className="mb-1 text-sm font-bold text-ink">Tipo di invitato</legend>
+        {([["lead", demo || pilot ? "Proprietario di esempio" : "Lead esistente"], ["manual", "Invitato manuale"]] as const).map(([mode, label]) =>
+          <label key={mode} className={`${button} cursor-pointer ${manual === (mode === "manual") ? "ring-1 ring-emerald-500" : ""}`}>
+            <input type="radio" name="video-guest-type" className="accent-emerald-700" checked={manual === (mode === "manual")}
+              onChange={() => { setManual(mode === "manual"); setSearchError(""); setError(""); }} />
+            {label}
+          </label>,
+        )}
+      </fieldset>}
       <div className="flex flex-wrap items-end gap-3">
-        {!initialLead && !demo && !pilot && <label className="grid min-w-48 flex-1 gap-1 text-sm font-semibold">
+        {!manual && !moving && !initialLead && !demo && !pilot && <label className="grid min-w-48 flex-1 gap-1 text-sm font-semibold">
           {canSearch ? "Cerca proprietario" : "ID lead"}
           <input className="form-input" value={canSearch ? search : lead} onChange={e => {
             if (canSearch) { setSearch(e.target.value); setMatches([]); setLead(""); }
@@ -387,27 +414,42 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
           </select>
         </label>
       </div>
-      {searchError && <p role="alert" className="text-sm text-red-700">{searchError}</p>}
-      {!lead && matches.length > 0 && <div className="flex flex-wrap gap-2">{matches.map(item =>
+      {!manual && searchError && <p role="alert" className="text-sm text-red-700">{searchError}</p>}
+      {!manual && !moving && !lead && matches.length > 0 && <div className="flex flex-wrap gap-2">{matches.map(item =>
         <button type="button" className={button} key={item.owner_request_id} onClick={() => { setLead(item.owner_request_id); setSearch(nameOf(item)); setMatches([]); }}>
           {nameOf(item) || "Lead"} · {item.owner_request_id.slice(0, 8)}
         </button>,
       )}</div>}
-      {lead && <p className="text-sm text-muted">Lead: {demo || pilot ? "Proprietario di esempio" : search || lead.slice(0, 8)}</p>}
+      {!manual && !moving && lead && <p className="text-sm text-muted">Lead: {demo || pilot ? "Proprietario di esempio" : search || lead.slice(0, 8)}</p>}
       {moving && <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">Sposta: {people.get(moving.member_id ?? "")?.name}, {format(moving.starts_at)}
         <button type="button" className={button} onClick={() => { setMoving(null); setSelected(null); }}>Esci dallo spostamento</button></div>}
     </section>
-    {selected && <div role="region" aria-label="Conferma videochiamata" className="sticky top-2 z-10 rounded-lg border border-emerald-300 bg-white p-3 shadow-sm">
+    {selected && <form ref={manualForm} aria-label="Conferma videochiamata" className={`rounded-lg border border-emerald-300 bg-white p-3 shadow-sm ${manual && !moving ? "relative sm:sticky sm:top-2 sm:z-10" : "sticky top-2 z-10"}`}
+      onSubmit={event => {
+        event.preventDefault();
+        if (saving || (!moving && !manual && !lead)) return;
+        if (moving) void submit({ action: "move", id: moving.id, startsAt: selected.startsAt, updatedAt: moving.updated_at });
+        else if (manual) void submit({ action: "create-manual", guest, ...selected });
+        else void submit({ action: "create", leadId: lead, ...selected });
+      }}>
       <p className="text-sm font-semibold">{people.get(selected.memberId)?.name} · {format(selected.startsAt)} · 30 min</p>
-      {!moving && !lead && <p className="mt-1 text-sm text-amber-800">Seleziona un lead prima di confermare.</p>}
+      {!moving && !manual && !lead && <p className="mt-1 text-sm text-amber-800">Seleziona un lead prima di confermare.</p>}
+      {!moving && manual && <fieldset className="mt-2 grid gap-2 sm:grid-cols-2" disabled={saving}>
+        {([["firstName", "Nome", "given-name", "text", 80], ["lastName", "Cognome", "family-name", "text", 80],
+          ["email", "Email", "email", "email", 254], ["phone", "Telefono", "tel", "tel", 32]] as const).map(([key, label, autocomplete, type, maxLength]) =>
+          <label key={key} className="grid min-w-0 gap-1 text-sm font-semibold">{label}
+            <input className="form-input min-w-0" type={type} autoComplete={autocomplete}
+              required maxLength={maxLength} value={guest[key]}
+              onChange={event => setGuest(current => ({ ...current, [key]: event.target.value }))} />
+          </label>,
+        )}
+      </fieldset>}
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-green px-3 text-sm font-bold text-white disabled:opacity-50"
-          disabled={saving || (!moving && !lead)}
-          onClick={() => void submit(moving ? { action: "move", id: moving.id, startsAt: selected.startsAt, updatedAt: moving.updated_at }
-            : { action: "create", leadId: lead, ...selected })}><Video size={16} />{saving ? "Sincronizzazione..." : "Conferma"}</button>
+        <button type="submit" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-green px-3 text-sm font-bold text-white disabled:opacity-50"
+          disabled={saving || (!moving && (manual ? Object.values(guest).some(value => !value.trim()) : !lead))}><Video size={16} />{saving ? "Sincronizzazione..." : "Conferma"}</button>
         <button type="button" className={button} disabled={saving} onClick={() => setSelected(null)}>Chiudi</button>
       </div>
-    </div>}
+    </form>}
     {!schedule ? <p role="status" className="text-sm text-muted">{loadError ? "Settimana non caricata." : "Caricamento settimana..."}</p> : <>
       <section aria-labelledby="team-video-appointments" className="grid gap-2">
         <h2 id="team-video-appointments" className="font-bold text-ink">{view === "week" ? "Appuntamenti della settimana" : "Appuntamenti del giorno"}</h2>
@@ -415,7 +457,15 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
         {visibleCalls.map(call => <div id={`call-${call.id}`} key={call.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b border-slate-200 py-2 target:bg-blue-50">
           <div className="min-w-0 text-sm">
             <span className={`mb-1 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold ${bookingStyle(call.status === "confirmed")}`}><Video size={13} aria-hidden="true" />{bookingLabel(call.status === "confirmed")}</span>
-            <strong className="block break-words">{format(call.starts_at)} · {people.get(call.member_id ?? "")?.name ?? "Team"} · {pilot ? "Proprietario di esempio" : names.get(call.owner_request_id ?? "") || call.owner_request_id?.slice(0, 8) || "Lead rimosso"}</strong>
+            <strong className="block break-words">{format(call.starts_at)} · {people.get(call.member_id ?? "")?.name ?? "Team"} · {call.guest_name || (pilot ? "Proprietario di esempio" : names.get(call.owner_request_id ?? "") || call.owner_request_id?.slice(0, 8) || "Lead rimosso")}</strong>
+            {call.guest_name && <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-slate-700">
+              {call.guest_email && <div className="min-w-0"><dt className="inline font-medium">Email: </dt>
+                <dd className="inline break-all"><a className="underline" href={`mailto:${call.guest_email}`}>{call.guest_email}</a></dd>
+              </div>}
+              {call.guest_phone && <div><dt className="inline font-medium">Telefono: </dt>
+                <dd className="inline"><a className="underline" href={`tel:${call.guest_phone.replace(/[^\d+]/g, "")}`}>{call.guest_phone}</a></dd>
+              </div>}
+            </dl>}
             {call.status !== "confirmed" && <p className="text-amber-800">{call.next_starts_at ? `Spostamento verso ${format(call.next_starts_at)}` : call.status === "cancelling" ? "Annullamento" : "Prenotazione"} in sincronizzazione</p>}
           </div>
           <div className="flex flex-wrap gap-2">{call.status === "confirmed" ? <>

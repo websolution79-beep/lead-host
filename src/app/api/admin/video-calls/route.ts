@@ -13,6 +13,13 @@ const uuid = z.string().uuid();
 const start = z.string().datetime({ offset: true });
 const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("create"), leadId: uuid, memberId: uuid, startsAt: start }),
+  z.object({ action: z.literal("create-manual"), memberId: uuid, startsAt: start, guest: z.object({
+    firstName: z.string().trim().min(1).max(80),
+    lastName: z.string().trim().min(1).max(80),
+    email: z.string().trim().email().max(254),
+    phone: z.string().trim().max(32).regex(/^\+?[0-9() .-]+$/).refine(value =>
+      /^\d{6,17}$/.test(value.replace(/\D/g, ""))),
+  }).strict() }).strict(),
   z.object({ action: z.literal("move"), id: uuid, startsAt: start, updatedAt: start }),
   z.object({ action: z.literal("cancel"), id: uuid, updatedAt: start }),
   z.object({ action: z.literal("retry"), id: uuid, updatedAt: start }),
@@ -180,8 +187,10 @@ async function hostToken(memberId: string, requireEnabled: boolean) {
 export async function POST(request: NextRequest) {
   try {
     const viewer = await authorize(request);
-    const parsed = command.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) throw new AdminApiError(400, "Dati della videochiamata non validi.");
+    const body = await request.json().catch(() => null);
+    const parsed = command.safeParse(body);
+    if (!parsed.success) throw new AdminApiError(400, body?.action === "create-manual"
+      ? "Controlla nome, cognome, email, telefono e orario della videochiamata." : "Dati della videochiamata non validi.");
     const input = parsed.data;
     const db = videoDb();
     const pilotId = viewer.pilot ? await pilotMemberId(viewer.pilot.member) : undefined;
@@ -196,7 +205,7 @@ export async function POST(request: NextRequest) {
       return json({ ok: true });
     }
     let existing: VideoCall | null = null;
-    if (input.action !== "create") {
+    if (input.action !== "create" && input.action !== "create-manual") {
       let existingQuery = db.from("team_video_calls").select("*").eq("id", input.id);
       if (viewer.pilot && pilotId) existingQuery = existingQuery.eq("member_id", pilotId).is("owner_request_id", null).eq("guest_email", viewer.pilot.operator);
       const row = await existingQuery.maybeSingle();
@@ -210,11 +219,12 @@ export async function POST(request: NextRequest) {
         throw new AdminApiError(409, "Videochiamata gia modificata o in aggiornamento. Ricarica la settimana.");
       }
     }
-    const memberId = input.action === "create" ? input.memberId : existing!.member_id;
+    const creating = input.action === "create" || input.action === "create-manual";
+    const memberId = creating ? input.memberId : existing!.member_id;
     if (!memberId) throw new AdminApiError(409, "Il membro associato non esiste piu.");
     if (pilotId && memberId !== pilotId) throw new AdminApiError(403, "Membro escluso dal pilota.");
-    const connection = await hostToken(memberId, input.action === "create");
-    const startsAt = input.action === "create" || input.action === "move" ? input.startsAt : null;
+    const connection = await hostToken(memberId, creating);
+    const startsAt = creating || input.action === "move" ? input.startsAt : null;
     if (startsAt) {
       const date = DateTime.fromISO(startsAt, { zone: TEAM_TIME_ZONE });
       if (date.diffNow("days").days > 365) throw new AdminApiError(400, "Data troppo lontana.");
@@ -232,14 +242,19 @@ export async function POST(request: NextRequest) {
     const now = new Date();
     const stamp = { updated_at: now.toISOString(), updated_by: viewer.profile.id, lease_until: new Date(now.getTime() + 60_000).toISOString() };
     let reservation;
-    if (input.action === "create") {
-      const contact = viewer.pilot ? null : await db.from("owner_contacts").select("email").eq("owner_request_id", input.leadId).maybeSingle();
+    if (creating) {
+      const ownerId = !viewer.pilot && input.action === "create" ? input.leadId : null;
+      const contact = ownerId ? await db.from("owner_contacts").select("email").eq("owner_request_id", ownerId).maybeSingle() : null;
       if (contact?.error) throw contact.error;
-      const guest = z.string().email().safeParse(viewer.pilot?.operator ?? contact?.data?.email?.trim());
+      const email = input.action === "create-manual" ? input.guest.email : contact?.data?.email?.trim();
+      const guest = z.string().email().safeParse(viewer.pilot?.operator ?? email);
       if (!guest.success) throw new AdminApiError(422, "Lead non disponibile o senza email valida.");
       reservation = await db.from("team_video_calls").insert({
         ...stamp, id: randomUUID(), operation_id: randomUUID(), created_by: viewer.profile.id,
-        member_id: memberId, owner_request_id: viewer.pilot ? null : input.leadId, guest_email: guest.data, starts_at: startsAt, status: "creating",
+        member_id: memberId, owner_request_id: ownerId, guest_email: guest.data, starts_at: startsAt, status: "creating",
+        ...(input.action === "create-manual" ? {
+          guest_name: input.guest.firstName + " " + input.guest.lastName, guest_phone: input.guest.phone,
+        } : {}),
       }).select("*").single();
     } else {
       const change = input.action === "retry" ? {} : input.action === "move"

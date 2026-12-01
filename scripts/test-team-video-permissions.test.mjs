@@ -12,10 +12,47 @@ class AdminApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const id = "3ab23304-5bc5-412a-84b4-9f7d26801646";
-async function route({ enabled = true, status = 200, admin = false, pilot = false, allowed = false } = {}) {
+async function route({ enabled = true, status = 200, admin = false, pilot = false, allowed = false, booking = false } = {}) {
   const context = createContext({ URL, Date });
   let tables = 0;
+  const touched = [];
+  const invited = [];
+  let appointment;
   const unexpected = () => { throw Error("Unexpected Google request"); };
+  function from(table) {
+    tables++;
+    touched.push(table);
+    if (!booking) throw Error("Unexpected table access");
+    const empty = { count: 0, data: [], error: null };
+    const query = {
+      select: () => query, eq: () => query, neq: () => query, in: () => query, lt: () => query, or: () => query, limit: () => query,
+      insert: row => { assert.equal(table, "team_video_calls"); appointment = row; return query; },
+      update: fields => { assert.equal(table, "team_video_calls"); appointment = { ...appointment, ...fields }; return query; },
+      single: async () => ({ data: appointment, error: null }),
+      maybeSingle: async () => ({ error: null, data: table === "team_video_hosts" ? {
+        enabled: true, google_calendar_id: "video-calendar", google_refresh_secret: "mock-secret",
+      } : table === "profiles" || table === "team_members" ? { status: "active", id, profile_id: id }
+        : table === "owner_contacts" ? { email: "existing@example.invalid" } : appointment }),
+      then: resolve => {
+        assert.ok(table === "team_video_calls" || table === "team_calendar_entries", table);
+        return Promise.resolve(empty).then(resolve);
+      },
+    };
+    return query;
+  }
+  async function loadModule(path, imports) {
+    const file = await readFile(new URL(path, import.meta.url), "utf8");
+    const code = ts.transpileModule(file, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const mod = new SourceTextModule(code, { context });
+    await mod.link(name => new SyntheticModule(Object.keys(imports[name]), function () {
+      for (const [k, v] of Object.entries(imports[name])) this.setExport(k, v);
+    }, { context }));
+    await mod.evaluate();
+    return mod.namespace;
+  }
+  const { publicCall } = await loadModule("../src/lib/video-calls/server.ts", {
+    "server-only": {}, "@/lib/admin/auth": { AdminApiError }, "@/lib/supabase/server": { createServiceSupabaseClient: unexpected },
+  });
   const modules = {
     "node:crypto": { randomUUID }, luxon: { DateTime }, zod: { z }, "next/server": { NextResponse },
     "@/lib/admin/auth": {
@@ -28,26 +65,27 @@ async function route({ enabled = true, status = 200, admin = false, pilot = fals
     },
     "@/lib/admin/permissions": { hasAdminPermission: () => false },
     "@/lib/team-calendar": { TEAM_TIME_ZONE: "Europe/Rome" },
-    "@/lib/video-calls/google": { accessToken: unexpected, googleBusy: unexpected, syncGoogleEvent: unexpected },
-    "@/lib/video-calls/slots": { isVideoSlotFree: unexpected, slotEnd: unexpected },
+    "@/lib/video-calls/google": booking
+      ? { accessToken: async () => "mock-token", googleBusy: async () => [], syncGoogleEvent: async (_token, _calendar, row) => {
+        invited.push(row.guest_email);
+        return "https://meet.google.com/test";
+      } }
+      : { accessToken: unexpected, googleBusy: unexpected, syncGoogleEvent: unexpected },
+    "@/lib/video-calls/slots": booking
+      ? { isVideoSlotFree: () => true, slotEnd: time => new Date(Date.parse(time) + 1_800_000).toISOString() }
+      : { isVideoSlotFree: unexpected, slotEnd: unexpected },
     "@/lib/video-calls/server": {
       assertVideoCallsEnabled: email => {
         if (!enabled && !(pilot && (email === undefined || email === "operator@example.invalid"))) throw new AdminApiError(404, "Disabled");
       },
       videoPilotFor: () => pilot ? { operator: "operator@example.invalid", member: "member@example.invalid" } : null,
       privateHeaders: {},
-      publicCall: unexpected,
-      videoDb: () => ({ from() { tables++; throw Error("Unexpected table access"); } }),
+      publicCall,
+      videoDb: () => ({ from }),
     },
   };
-  const file = await readFile(new URL("../src/app/api/admin/video-calls/route.ts", import.meta.url), "utf8");
-  const code = ts.transpileModule(file, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const mod = new SourceTextModule(code, { context });
-  await mod.link(name => new SyntheticModule(Object.keys(modules[name]), function () {
-    for (const [k, v] of Object.entries(modules[name])) this.setExport(k, v);
-  }, { context }));
-  await mod.evaluate();
-  return { api: mod.namespace, tables: () => tables };
+  const api = await loadModule("../src/app/api/admin/video-calls/route.ts", modules);
+  return { api, tables: () => tables, touched, invited, appointment: () => appointment };
 }
 const get = (query = "") => new NextRequest("https://example.invalid/api/admin/video-calls" + query);
 const post = (body) => new NextRequest("https://example.invalid/api/admin/video-calls", { method: "POST", body: JSON.stringify(body) });
@@ -57,6 +95,7 @@ test("disabled feature, missing sessions and Property Managers never reach data"
     const r = await route(options);
     assert.equal((await r.api.GET(get())).status, expected);
     assert.equal((await r.api.POST(post({ action: "cancel", id, updatedAt: "2026-12-01T10:00:00Z" }))).status, expected);
+    assert.equal((await r.api.POST(post(manualBooking()))).status, expected);
     assert.equal(r.tables(), 0);
   }
 });
@@ -78,4 +117,53 @@ test("pilot rejects unlisted sessions and disallows real lead lookups even for t
   assert.equal((await operator.api.GET(get("?leadSearch=Test"))).status, 403);
   assert.equal((await operator.api.GET(get("?lead=" + id))).status, 403);
   assert.equal(operator.tables(), 0);
+});
+
+const manualBooking = () => ({
+  action: "create-manual", memberId: id, startsAt: DateTime.utc().plus({ days: 1 }).set({ hour: 10, minute: 0 }).toISO(),
+  guest: { firstName: " Maria ", lastName: "Rossi", email: "guest@example.invalid", phone: " +39 333 123 4567 " },
+});
+
+test("manual booking validates the guest and does not create or query a lead", async () => {
+  const r = await route({ booking: true });
+  const invalid = manualBooking();
+  invalid.guest.email = "not-an-email";
+  assert.equal((await r.api.POST(post(invalid))).status, 400);
+  invalid.guest.email = "guest@example.invalid";
+  invalid.guest.phone = "not-a-phone";
+  assert.equal((await r.api.POST(post(invalid))).status, 400);
+  assert.equal(r.tables(), 0);
+  assert.equal((await r.api.POST(post({ ...manualBooking(), leadId: id }))).status, 400);
+  const result = await r.api.POST(post(manualBooking()));
+  assert.equal(result.status, 200);
+  assert.equal(r.appointment().owner_request_id, null);
+  const { call } = await result.json();
+  assert.equal(call.guest_name, "Maria Rossi");
+  assert.equal(call.guest_email, "guest@example.invalid");
+  assert.equal(call.guest_phone, "+39 333 123 4567");
+  assert.deepEqual(r.invited, ["guest@example.invalid"]);
+  assert.ok(r.touched.every(name => !name.startsWith("owner_")));
+});
+
+test("manual booking in pilot replaces the typed email with the test address server-side", async () => {
+  const r = await route({ booking: true, pilot: true, enabled: false, allowed: true });
+  const result = await r.api.POST(post(manualBooking()));
+  assert.equal(result.status, 200);
+  assert.equal(r.appointment().owner_request_id, null);
+  assert.deepEqual(r.invited, ["operator@example.invalid"]);
+  assert.equal(r.appointment().guest_email, "operator@example.invalid");
+  assert.equal((await result.json()).call.guest_email, "operator@example.invalid");
+});
+
+test("booking from an existing lead still uses the saved contact and links the appointment to it", async () => {
+  const r = await route({ booking: true });
+  const { memberId, startsAt } = manualBooking();
+  const result = await r.api.POST(post({ action: "create", memberId, startsAt, leadId: id }));
+  assert.equal(result.status, 200);
+  assert.equal(r.appointment().owner_request_id, id);
+  assert.equal(r.appointment().guest_name, undefined);
+  const { call } = await result.json();
+  assert.equal(call.guest_email, undefined);
+  assert.equal(call.guest_phone, undefined);
+  assert.deepEqual(r.invited, ["existing@example.invalid"]);
 });

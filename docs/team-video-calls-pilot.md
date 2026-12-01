@@ -9,6 +9,13 @@ sono conservati solo nello stato della pagina e si azzerano al ricaricamento.
 Le API operative e i pulsanti nella scheda lead e nel dettaglio Team rimangono
 disabilitati; non servono migrazione o credenziali Google per la sola demo.
 
+Per un pilota sul dominio live, senza abilitazione globale, configurare
+`TEAM_VIDEO_CALLS_PILOT_OPERATOR` (superadmin e recapito interno degli inviti)
+e `TEAM_VIDEO_CALLS_PILOT_MEMBER` (profilo Team attivo e relativo account Google).
+Mantenere `TEAM_VIDEO_CALLS_ENABLED` disattivata. Il pilota non consulta il CRM
+e gli appuntamenti di prova non sono legati a lead reali. Concludere il pilota
+annullando tutti gli eventi di prova prima di rimuovere le due variabili.
+
 1. In un ambiente di test, applicare `202612010001_team_video_calls.sql`. La
    migrazione aggiunge esclusivamente tabelle, vincoli e audit delle videochiamate.
    Lasciare RLS attiva. Usare un database isolato per il collaudo.

@@ -120,7 +120,7 @@ export function VideoHostSetting({ memberId, active }: { memberId: string; activ
   </div>;
 }
 
-export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleResult, demo = false }: { initialLead?: string; initialDay?: string; canSearch: boolean; googleResult?: string; demo?: boolean }) {
+export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleResult, demo = false, pilot = false }: { initialLead?: string; initialDay?: string; canSearch: boolean; googleResult?: string; demo?: boolean; pilot?: boolean }) {
   const api = useVideoApi();
   const day = initialDay ? DateTime.fromISO(initialDay, { zone: TEAM_TIME_ZONE }).setLocale("it") : today();
   const [week, setWeek] = useState(() => day.startOf("week"));
@@ -129,7 +129,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
   const [liveSchedule, setSchedule] = useState<Schedule | null>(null);
   const [demoCalls, setDemoCalls] = useState<Call[]>([]);
   const [version, reload] = useState(0);
-  const [lead, setLead] = useState(demo ? demoLead : initialLead ?? "");
+  const [lead, setLead] = useState(demo || pilot ? demoLead : initialLead ?? "");
   const [search, setSearch] = useState("");
   const [matches, setMatches] = useState<Lead[]>([]);
   const [searchError, setSearchError] = useState("");
@@ -138,7 +138,8 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
   const [moving, setMoving] = useState<Call | null>(null);
   const [feedback, setFeedback] = useState(googleResult === "connected" ? "Google Calendar collegato." : "");
   const [error, setError] = useState(googleResult === "account" ? "Ricollega lo stesso account Google e verifica che non sia gia collegato a un collega."
-    : googleResult === "error" ? "Collegamento Google non completato." : "");
+    : googleResult === "pilot-account" ? "Seleziona l'account Google indicato per il collaudo."
+      : googleResult === "error" ? "Collegamento Google non completato." : "");
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const date = week.toISODate()!;
@@ -238,6 +239,9 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
     {demo && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
       <strong>Modalità dimostrativa.</strong> Gli slot e i nominativi sono fittizi. Nessun appuntamento viene salvato o inviato a Google.
     </p>}
+    {pilot && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+      <strong>Collaudo Google Calendar.</strong> Gli inviti vengono inviati solo alla casella di prova. Nessun lead reale viene coinvolto.
+    </p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={button} aria-label="Settimana precedente" title="Settimana precedente" onClick={() => navigate(-1)}><ChevronLeft size={17} /></button>
@@ -269,7 +273,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
     {unresolved.length > 0 && <p className="text-sm text-amber-800">Disponibilita non verificabile: {unresolved.join(", ")}.</p>}
     <section className="grid gap-3 border-y border-slate-200 py-3">
       <div className="flex flex-wrap items-end gap-3">
-        {!initialLead && !demo && <label className="grid min-w-48 flex-1 gap-1 text-sm font-semibold">
+        {!initialLead && !demo && !pilot && <label className="grid min-w-48 flex-1 gap-1 text-sm font-semibold">
           {canSearch ? "Cerca proprietario" : "ID lead"}
           <input className="form-input" value={canSearch ? search : lead} onChange={e => {
             if (canSearch) { setSearch(e.target.value); setMatches([]); setLead(""); }
@@ -289,7 +293,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
           {nameOf(item) || "Lead"} · {item.owner_request_id.slice(0, 8)}
         </button>,
       )}</div>}
-      {lead && <p className="text-sm text-muted">Lead: {demo ? "Proprietario di esempio" : search || lead.slice(0, 8)}</p>}
+      {lead && <p className="text-sm text-muted">Lead: {demo || pilot ? "Proprietario di esempio" : search || lead.slice(0, 8)}</p>}
       {moving && <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">Sposta: {people.get(moving.member_id ?? "")?.name}, {format(moving.starts_at)}
         <button type="button" className={button} onClick={() => { setMoving(null); setSelected(null); }}>Esci dallo spostamento</button></div>}
     </section>
@@ -311,7 +315,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
         {visibleCalls.map(call => <div id={`call-${call.id}`} key={call.id} className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2 border-b border-slate-200 py-2 target:bg-blue-50">
           <div className="min-w-0 text-sm">
             <span className={`mb-1 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold ${bookingStyle(call.status === "confirmed")}`}><Video size={13} aria-hidden="true" />{bookingLabel(call.status === "confirmed")}</span>
-            <strong className="block break-words">{format(call.starts_at)} · {people.get(call.member_id ?? "")?.name ?? "Team"} · {names.get(call.owner_request_id ?? "") || call.owner_request_id?.slice(0, 8) || "Lead rimosso"}</strong>
+            <strong className="block break-words">{format(call.starts_at)} · {people.get(call.member_id ?? "")?.name ?? "Team"} · {pilot ? "Proprietario di esempio" : names.get(call.owner_request_id ?? "") || call.owner_request_id?.slice(0, 8) || "Lead rimosso"}</strong>
             {call.status !== "confirmed" && <p className="text-amber-800">{call.next_starts_at ? `Spostamento verso ${format(call.next_starts_at)}` : call.status === "cancelling" ? "Annullamento" : "Prenotazione"} in sincronizzazione</p>}
           </div>
           <div className="flex flex-wrap gap-2">{call.status === "confirmed" ? <>

@@ -111,7 +111,7 @@ const emptyMemberDraft: MemberDraft = {
   password: "",
 };
 
-export function AdminTeamConsole({ showVideoCalls = false }: { showVideoCalls?: boolean }) {
+export function AdminTeamConsole({ showVideoCalls = false, videoPilotMember }: { showVideoCalls?: boolean; videoPilotMember?: string }) {
   const supabase = useMemo(() => createPublicSupabaseClient(), []);
   const [permissions, setPermissions] = useState<TeamPermission[]>([]);
   const [roles, setRoles] = useState<TeamRole[]>([]);
@@ -627,7 +627,7 @@ export function AdminTeamConsole({ showVideoCalls = false }: { showVideoCalls?: 
       {editingMember ? (
         <MemberEditModal
           member={editingMember}
-          showVideoCalls={showVideoCalls}
+          showVideoCalls={showVideoCalls || Boolean(videoPilotMember && editingMember.profile?.email.toLowerCase() === videoPilotMember)}
           firstName={editMemberFirstName}
           lastName={editMemberLastName}
           roleId={editMemberRoleId}

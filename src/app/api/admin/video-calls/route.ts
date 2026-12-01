@@ -7,7 +7,7 @@ import { hasAdminPermission } from "@/lib/admin/permissions";
 import { TEAM_TIME_ZONE, type CalendarEntry } from "@/lib/team-calendar";
 import { accessToken, googleBusy, syncGoogleEvent } from "@/lib/video-calls/google";
 import { isVideoSlotFree, slotEnd, type Interval } from "@/lib/video-calls/slots";
-import { assertVideoCallsEnabled, privateHeaders, publicCall, videoDb, type Host, type VideoCall } from "@/lib/video-calls/server";
+import { assertVideoCallsEnabled, privateHeaders, publicCall, videoDb, videoPilotFor, type Host, type VideoCall } from "@/lib/video-calls/server";
 
 const uuid = z.string().uuid();
 const start = z.string().datetime({ offset: true });
@@ -22,7 +22,20 @@ const json = (body: object, status = 200) => NextResponse.json(body, { status, h
 
 async function authorize(request: NextRequest) {
   assertVideoCallsEnabled();
-  return requireTeamCalendarAccess(request);
+  const viewer = await requireTeamCalendarAccess(request);
+  assertVideoCallsEnabled(viewer.profile.email);
+  return { ...viewer, pilot: videoPilotFor(viewer.profile.email) };
+}
+
+async function pilotMemberId(email: string) {
+  const db = videoDb();
+  const profile = await db.from("profiles").select("id,status").eq("email", email).maybeSingle();
+  if (profile.error) throw profile.error;
+  if (!profile.data || profile.data.status !== "active") throw new AdminApiError(409, "Profilo del pilota non disponibile.");
+  const member = await db.from("team_members").select("id").eq("profile_id", profile.data.id).eq("status", "active").maybeSingle();
+  if (member.error) throw member.error;
+  if (!member.data) throw new AdminApiError(409, "Membro del pilota non disponibile.");
+  return member.data.id as string;
 }
 
 async function readShifts(members: string[], from: string, to: string) {
@@ -34,10 +47,11 @@ async function readShifts(members: string[], from: string, to: string) {
   return result.data as CalendarEntry[];
 }
 
-async function readCalls(from: string, to: string, memberId?: string) {
+async function readCalls(from: string, to: string, memberId?: string, pilotGuest?: string) {
   let query = videoDb().from("team_video_calls").select("*", { count: "exact" }).neq("status", "cancelled")
     .or(`and(starts_at.gt.${new Date(Date.parse(from) - 30 * 60_000).toISOString()},starts_at.lt.${to}),and(next_starts_at.gt.${new Date(Date.parse(from) - 30 * 60_000).toISOString()},next_starts_at.lt.${to})`).limit(1000);
   if (memberId) query = query.eq("member_id", memberId);
+  if (pilotGuest) query = query.is("owner_request_id", null).eq("guest_email", pilotGuest);
   const result = await query;
   if (result.error || result.count !== result.data?.length) throw new AdminApiError(503, "Prenotazioni non verificabili.");
   return result.data as VideoCall[];
@@ -51,6 +65,7 @@ export async function GET(request: NextRequest) {
     const viewer = await authorize(request);
     const db = videoDb();
     const query = request.nextUrl.searchParams;
+    if (viewer.pilot && (query.has("lead") || query.has("leadSearch"))) throw new AdminApiError(403, "Il pilota non accede ai lead reali.");
     if (query.has("lead")) {
       if (!viewer.isSuperAdmin && !hasAdminPermission(viewer.permissions, "leads")) throw new AdminApiError(403, "Dettaglio lead non autorizzato.");
       const leadId = uuid.safeParse(query.get("lead"));
@@ -78,10 +93,14 @@ export async function GET(request: NextRequest) {
       if (result.error) throw result.error;
       return json({ leads: result.data });
     }
-    const members = await db.from("team_members").select("id,profile_id,status").order("created_at");
+    const pilotId = viewer.pilot ? await pilotMemberId(viewer.pilot.member) : undefined;
+    let membersQuery = db.from("team_members").select("id,profile_id,status").order("created_at");
+    if (pilotId) membersQuery = membersQuery.eq("id", pilotId);
+    const members = await membersQuery;
     if (members.error) throw members.error;
     const [hostsResult, profiles] = await Promise.all([
-      db.from("team_video_hosts").select("member_id,enabled,google_calendar_id,google_refresh_secret"),
+      pilotId ? db.from("team_video_hosts").select("member_id,enabled,google_calendar_id,google_refresh_secret").eq("member_id", pilotId)
+        : db.from("team_video_hosts").select("member_id,enabled,google_calendar_id,google_refresh_secret"),
       members.data.length ? db.from("profiles").select("id,first_name,last_name,status").in("id", members.data.map(m => m.profile_id))
         : Promise.resolve({ data: [], error: null }),
     ]);
@@ -108,10 +127,12 @@ export async function GET(request: NextRequest) {
     const first = week.toUTC().toISO()!;
     const last = to.toUTC().toISO()!;
     const movingId = uuid.safeParse(query.get("moving"));
-    const moving = movingId.success ? await db.from("team_video_calls").select("member_id").eq("id", movingId.data).eq("status", "confirmed").maybeSingle() : null;
+    let movingQuery = movingId.success ? db.from("team_video_calls").select("member_id").eq("id", movingId.data).eq("status", "confirmed") : null;
+    if (movingQuery && viewer.pilot && pilotId) movingQuery = movingQuery.eq("member_id", pilotId).is("owner_request_id", null).eq("guest_email", viewer.pilot.operator);
+    const moving = movingQuery ? await movingQuery.maybeSingle() : null;
     if (moving?.error) throw moving.error;
     const eligible = roster.filter(m => m.active && (m.enabled || m.id === moving?.data?.member_id));
-    const [calls, shifts] = await Promise.all([readCalls(first, last), readShifts(eligible.map(m => m.id), week.toISODate()!, to.toISODate()!)]);
+    const [calls, shifts] = await Promise.all([readCalls(first, last, pilotId, viewer.pilot?.operator), readShifts(eligible.map(m => m.id), week.toISODate()!, to.toISODate()!)]);
     const availability = await Promise.all(eligible.map(async member => {
       const host = hosts.get(member.id);
       let busy: Interval[] | null = null;
@@ -163,8 +184,10 @@ export async function POST(request: NextRequest) {
     if (!parsed.success) throw new AdminApiError(400, "Dati della videochiamata non validi.");
     const input = parsed.data;
     const db = videoDb();
+    const pilotId = viewer.pilot ? await pilotMemberId(viewer.pilot.member) : undefined;
     if (input.action === "host") {
       if (!viewer.isSuperAdmin) throw new AdminApiError(403, "Ruolo Super Admin richiesto.");
+      if (pilotId && input.memberId !== pilotId) throw new AdminApiError(403, "Membro escluso dal pilota.");
       const member = await db.from("team_members").select("status").eq("id", input.memberId).maybeSingle();
       if (member.error) throw member.error;
       if (!member.data || (input.enabled && member.data.status !== "active")) throw new AdminApiError(409, "Membro non disponibile.");
@@ -174,7 +197,9 @@ export async function POST(request: NextRequest) {
     }
     let existing: VideoCall | null = null;
     if (input.action !== "create") {
-      const row = await db.from("team_video_calls").select("*").eq("id", input.id).maybeSingle();
+      let existingQuery = db.from("team_video_calls").select("*").eq("id", input.id);
+      if (viewer.pilot && pilotId) existingQuery = existingQuery.eq("member_id", pilotId).is("owner_request_id", null).eq("guest_email", viewer.pilot.operator);
+      const row = await existingQuery.maybeSingle();
       if (row.error) throw row.error;
       existing = row.data as VideoCall | null;
       if (!existing) throw new AdminApiError(404, "Videochiamata non trovata.");
@@ -187,6 +212,7 @@ export async function POST(request: NextRequest) {
     }
     const memberId = input.action === "create" ? input.memberId : existing!.member_id;
     if (!memberId) throw new AdminApiError(409, "Il membro associato non esiste piu.");
+    if (pilotId && memberId !== pilotId) throw new AdminApiError(403, "Membro escluso dal pilota.");
     const connection = await hostToken(memberId, input.action === "create");
     const startsAt = input.action === "create" || input.action === "move" ? input.startsAt : null;
     if (startsAt) {
@@ -207,13 +233,13 @@ export async function POST(request: NextRequest) {
     const stamp = { updated_at: now.toISOString(), updated_by: viewer.profile.id, lease_until: new Date(now.getTime() + 60_000).toISOString() };
     let reservation;
     if (input.action === "create") {
-      const contact = await db.from("owner_contacts").select("email").eq("owner_request_id", input.leadId).maybeSingle();
-      if (contact.error) throw contact.error;
-      const guest = z.string().email().safeParse(contact.data?.email?.trim());
+      const contact = viewer.pilot ? null : await db.from("owner_contacts").select("email").eq("owner_request_id", input.leadId).maybeSingle();
+      if (contact?.error) throw contact.error;
+      const guest = z.string().email().safeParse(viewer.pilot?.operator ?? contact?.data?.email?.trim());
       if (!guest.success) throw new AdminApiError(422, "Lead non disponibile o senza email valida.");
       reservation = await db.from("team_video_calls").insert({
         ...stamp, id: randomUUID(), operation_id: randomUUID(), created_by: viewer.profile.id,
-        member_id: memberId, owner_request_id: input.leadId, guest_email: guest.data, starts_at: startsAt, status: "creating",
+        member_id: memberId, owner_request_id: viewer.pilot ? null : input.leadId, guest_email: guest.data, starts_at: startsAt, status: "creating",
       }).select("*").single();
     } else {
       const change = input.action === "retry" ? {} : input.action === "move"

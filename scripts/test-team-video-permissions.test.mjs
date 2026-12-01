@@ -12,7 +12,7 @@ class AdminApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const id = "3ab23304-5bc5-412a-84b4-9f7d26801646";
-async function route({ enabled = true, status = 200, admin = false } = {}) {
+async function route({ enabled = true, status = 200, admin = false, pilot = false, allowed = false } = {}) {
   const context = createContext({ URL, Date });
   let tables = 0;
   const unexpected = () => { throw Error("Unexpected Google request"); };
@@ -23,7 +23,7 @@ async function route({ enabled = true, status = 200, admin = false } = {}) {
       adminApiErrorResponse: error => NextResponse.json({ error: error.message }, { status: error.status ?? 500 }),
       requireTeamCalendarAccess: async () => {
         if (status !== 200) throw new AdminApiError(status, "Denied");
-        return { isSuperAdmin: admin, permissions: {}, profile: { id }, teamMemberId: id };
+        return { isSuperAdmin: admin, permissions: {}, profile: { id, email: allowed ? "operator@example.invalid" : "other@example.invalid" }, teamMemberId: id };
       },
     },
     "@/lib/admin/permissions": { hasAdminPermission: () => false },
@@ -31,7 +31,10 @@ async function route({ enabled = true, status = 200, admin = false } = {}) {
     "@/lib/video-calls/google": { accessToken: unexpected, googleBusy: unexpected, syncGoogleEvent: unexpected },
     "@/lib/video-calls/slots": { isVideoSlotFree: unexpected, slotEnd: unexpected },
     "@/lib/video-calls/server": {
-      assertVideoCallsEnabled: () => { if (!enabled) throw new AdminApiError(404, "Disabled"); },
+      assertVideoCallsEnabled: email => {
+        if (!enabled && !(pilot && (email === undefined || email === "operator@example.invalid"))) throw new AdminApiError(404, "Disabled");
+      },
+      videoPilotFor: () => pilot ? { operator: "operator@example.invalid", member: "member@example.invalid" } : null,
       privateHeaders: {},
       publicCall: unexpected,
       videoDb: () => ({ from() { tables++; throw Error("Unexpected table access"); } }),
@@ -64,4 +67,15 @@ test("team management permissions do not grant admin settings or lead-directory 
   assert.equal((await r.api.GET(get("?lead=" + id))).status, 403);
   assert.equal((await r.api.POST(post({ action: "host", memberId: id, enabled: true }))).status, 403);
   assert.equal(r.tables(), 0);
+});
+
+test("pilot rejects unlisted sessions and disallows real lead lookups even for the operator", async () => {
+  const excluded = await route({ enabled: false, pilot: true });
+  assert.equal((await excluded.api.GET(get())).status, 404);
+  assert.equal((await excluded.api.POST(post({ action: "host", memberId: id, enabled: true }))).status, 404);
+  assert.equal(excluded.tables(), 0);
+  const operator = await route({ enabled: false, pilot: true, allowed: true, admin: true });
+  assert.equal((await operator.api.GET(get("?leadSearch=Test"))).status, 403);
+  assert.equal((await operator.api.GET(get("?lead=" + id))).status, 403);
+  assert.equal(operator.tables(), 0);
 });

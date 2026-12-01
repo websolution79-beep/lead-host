@@ -5,8 +5,21 @@ import { createServiceSupabaseClient } from "@/lib/supabase/server";
 
 export const videoCallsEnabled = () => process.env.TEAM_VIDEO_CALLS_ENABLED === "true";
 export const videoCallsDemoEnabled = () => !videoCallsEnabled() && process.env.TEAM_VIDEO_CALLS_DEMO === "true";
-export function assertVideoCallsEnabled() {
-  if (!videoCallsEnabled()) throw new AdminApiError(404, "Videochiamate non disponibili.");
+export type VideoPilot = { operator: string; member: string };
+const normalizedEmail = (email?: string | null) => email?.trim().toLowerCase() ?? "";
+export function videoPilotConfig(): VideoPilot | null {
+  const operator = normalizedEmail(process.env.TEAM_VIDEO_CALLS_PILOT_OPERATOR);
+  const member = normalizedEmail(process.env.TEAM_VIDEO_CALLS_PILOT_MEMBER);
+  return operator && member && operator !== member ? { operator, member } : null;
+}
+export function videoPilotFor(email?: string | null) {
+  const pilot = videoPilotConfig();
+  return !videoCallsEnabled() && pilot && [pilot.operator, pilot.member].includes(normalizedEmail(email)) ? pilot : null;
+}
+export function assertVideoCallsEnabled(email?: string | null) {
+  if (!videoCallsEnabled() && !(email === undefined ? videoPilotConfig() : videoPilotFor(email))) {
+    throw new AdminApiError(404, "Videochiamate non disponibili.");
+  }
 }
 export const videoDb = () => createServiceSupabaseClient() as unknown as SupabaseClient;
 export const privateHeaders = { "Cache-Control": "private, no-store" };

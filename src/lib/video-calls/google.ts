@@ -4,6 +4,7 @@ import { AdminApiError } from "@/lib/admin/auth";
 import { slotEnd, type Interval } from "./slots";
 
 export const googleScopes = ["openid", "https://www.googleapis.com/auth/calendar.events.freebusy", "https://www.googleapis.com/auth/calendar.app.created"];
+export const googleEmailScope = "https://www.googleapis.com/auth/userinfo.email";
 export const callbackPath = "/api/admin/video-calls/google/callback";
 
 export function googleConfig() {
@@ -61,7 +62,7 @@ async function request<T>(url: string, token: string, method = "GET", data?: obj
 
 const api = "https://www.googleapis.com/calendar/v3";
 export function googleSubject(token: string) {
-  return request<{ sub: string }>("https://openidconnect.googleapis.com/v1/userinfo", token);
+  return request<{ sub: string; email?: string; email_verified?: boolean }>("https://openidconnect.googleapis.com/v1/userinfo", token);
 }
 type GoogleCalendar = { id: string; conferenceProperties?: { allowedConferenceSolutionTypes?: string[] } };
 export async function videoGoogleCalendar(token: string, existingId?: string | null) {

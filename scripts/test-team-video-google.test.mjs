@@ -5,8 +5,8 @@ import * as crypto from "node:crypto";
 import test from "node:test";
 import ts from "typescript";
 
-async function loadGoogle(fetch) {
-  const context = createContext({ URL, URLSearchParams, Buffer, fetch, AbortSignal, setTimeout, process: { env: {
+async function loadGoogle(fetch, signal = AbortSignal) {
+  const context = createContext({ URL, URLSearchParams, Buffer, fetch, AbortSignal: signal, setTimeout, process: { env: {
     VIDEO_GOOGLE_CLIENT_ID: "demo", VIDEO_GOOGLE_CLIENT_SECRET: "demo", VIDEO_GOOGLE_ORIGIN: "https://example.invalid",
     VIDEO_GOOGLE_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
   } } });
@@ -99,4 +99,29 @@ test("OAuth distinguishes wrong credentials without surfacing Google's response;
   assert.equal(created.id, "secondary");
   assert.equal(created.meetUnsupported, false);
   assert.equal((await g.videoGoogleCalendar("token", "unsupported")).meetUnsupported, true);
+});
+
+test("calendar creation gets a longer deadline without retrying an ambiguous POST", async () => {
+  const deadlines = [];
+  const methods = [];
+  const g = await loadGoogle(async (_url, init) => {
+    methods.push(init.method);
+    if (init.method === "POST") throw Object.assign(new Error("private provider details"), { name: "TimeoutError" });
+    return Response.json({ id: "secondary" });
+  }, { timeout: ms => { deadlines.push(ms); return AbortSignal.timeout(ms); } });
+
+  await assert.rejects(g.videoGoogleCalendar("token"), error =>
+    error.reason === "timeout" && !error.message.includes("private provider details"));
+  assert.equal((await g.videoGoogleCalendar("token", "secondary")).id, "secondary");
+  assert.deepEqual(methods, ["POST", "GET"]);
+  assert.deepEqual(deadlines, [20_000, 6000]);
+});
+
+test("calendar creation distinguishes missing IDs from Google HTTP failures", async () => {
+  let response = new Response(null, { status: 204 });
+  const g = await loadGoogle(async () => response);
+  await assert.rejects(g.videoGoogleCalendar("token"), { reason: "invalid-response" });
+  response = Response.json({ error: "private details" }, { status: 403 });
+  await assert.rejects(g.videoGoogleCalendar("token"), error =>
+    error.status === 403 && !error.message.includes("private details"));
 });

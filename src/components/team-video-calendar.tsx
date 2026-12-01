@@ -35,6 +35,7 @@ const googleConnectionErrors = new Map([
   ["identity", "Google non ha confermato l'identita dell'account selezionato."],
   ["availability", "Google non ha consentito la verifica delle fasce occupate del calendario principale."],
   ["calendar", "Google non ha completato la creazione o la verifica del calendario Lead Host."],
+  ["calendar-unconfirmed", "Google non ha confermato il calendario. Prima di riprovare, controlla se Videochiamate Lead Host compare nella lista dei tuoi calendari Google. Se compare, avvisa Lead Host per evitare duplicati."],
   ["storage", "Lead Host non ha potuto salvare il collegamento. Contatta l'amministratore prima di riprovare."],
   ["meet", "Google Meet non risulta disponibile sul calendario Lead Host di questo account."],
   ["error", "Collegamento Google non completato."],

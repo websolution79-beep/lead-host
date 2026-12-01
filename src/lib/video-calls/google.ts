@@ -59,8 +59,8 @@ export async function accessToken(memberId: string, encrypted: string) {
   return (await oauthToken({ grant_type: "refresh_token", refresh_token: open(encrypted, memberId) })).access_token;
 }
 
-async function request<T>(url: string, token: string, method = "GET", data?: object): Promise<T> {
-  const response = await fetch(url, { method, cache: "no-store", signal: AbortSignal.timeout(6000),
+async function request<T>(url: string, token: string, method = "GET", data?: object, signal = AbortSignal.timeout(6000)): Promise<T> {
+  const response = await fetch(url, { method, cache: "no-store", signal,
     headers: { Authorization: `Bearer ${token}`, ...(data ? { "Content-Type": "application/json" } : {}) },
     body: data ? JSON.stringify(data) : undefined,
   });
@@ -73,11 +73,28 @@ export function googleSubject(token: string) {
   return request<{ sub: string; email?: string; email_verified?: boolean }>("https://openidconnect.googleapis.com/v1/userinfo", token);
 }
 type GoogleCalendar = { id: string; conferenceProperties?: { allowedConferenceSolutionTypes?: string[] } };
+export class GoogleCalendarResponseError extends Error {
+  constructor(readonly reason: "timeout" | "transport" | "invalid-response") {
+    super("Risposta calendario Google non verificabile.");
+  }
+}
+
 export async function videoGoogleCalendar(token: string, existingId?: string | null) {
-  const calendar = existingId
-    ? await request<GoogleCalendar>(api + "/calendars/" + encodeURIComponent(existingId), token)
-    : await request<GoogleCalendar>(api + "/calendars", token, "POST", { summary: "Videochiamate Lead Host", timeZone: "Europe/Rome" });
-  if (!calendar.id) throw new Error("Identificativo calendario mancante.");
+  const signal = AbortSignal.timeout(existingId ? 6000 : 20_000);
+  let calendar: GoogleCalendar;
+  try {
+    calendar = existingId
+      ? await request<GoogleCalendar>(api + "/calendars/" + encodeURIComponent(existingId), token, "GET", undefined, signal)
+      : await request<GoogleCalendar>(api + "/calendars", token, "POST", { summary: "Videochiamate Lead Host", timeZone: "Europe/Rome" }, signal);
+  } catch (error) {
+    if (error instanceof GoogleError) throw error;
+    const name = error && typeof error === "object" && "name" in error ? error.name : undefined;
+    if (signal.aborted || name === "TimeoutError") throw new GoogleCalendarResponseError("timeout");
+    if (name === "SyntaxError") throw new GoogleCalendarResponseError("invalid-response");
+    // Never retry calendar creation here: Google may have accepted the original POST.
+    throw new GoogleCalendarResponseError("transport");
+  }
+  if (typeof calendar?.id !== "string" || !calendar.id.trim()) throw new GoogleCalendarResponseError("invalid-response");
   // Calendar may omit this optional capability field. Verify Meet at event creation in that case.
   const conferences = calendar.conferenceProperties?.allowedConferenceSolutionTypes;
   return { id: calendar.id, meetUnsupported: Array.isArray(conferences) && !conferences.includes("hangoutsMeet") };

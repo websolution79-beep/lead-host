@@ -2,7 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { getServerSessionProfile } from "@/lib/auth/server-session";
 import { assertVideoCallsEnabled, videoDb, videoPilotFor } from "@/lib/video-calls/server";
-import { callbackPath, videoGoogleCalendar, googleBusy, googleConfig, googleScopes, googleEmailScope, googleSubject, oauthToken, open, seal, GoogleError } from "@/lib/video-calls/google";
+import { callbackPath, videoGoogleCalendar, googleBusy, googleConfig, googleScopes, googleEmailScope, googleSubject, oauthToken, open, seal, GoogleError, GoogleCalendarResponseError } from "@/lib/video-calls/google";
+
+export const maxDuration = 60;
 
 const cookie = "leadhost_video_google";
 type State = { nonce: string; verifier: string; profileId: string; exp: number };
@@ -20,6 +22,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const memberId = session.teamAccess.memberId;
   const settings = new URL("/admin/videochiamate", request.url);
   let step = "config";
+  let calendarStartedAt: number | undefined;
   function finish(result: string) {
     settings.searchParams.set("google", result);
     const response = NextResponse.redirect(settings);
@@ -78,6 +81,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const now = new Date();
     await googleBusy(token.access_token, now.toISOString(), new Date(now.getTime() + 60_000).toISOString());
     step = "calendar";
+    calendarStartedAt = Date.now();
     const calendar = await videoGoogleCalendar(token.access_token, existing.data?.google_calendar_id);
     if (calendar.meetUnsupported && existing.data?.google_calendar_id) return finish("meet");
     step = "storage";
@@ -90,9 +94,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   } catch (error) {
     // Never log Google's response, callback URL, tokens, state, or account details.
     const provider = error instanceof GoogleError ? error : null;
-    console.warn("video_google_connect_failed", { step, status: provider?.status, oauthCode: provider?.oauthCode });
+    const calendarError = error instanceof GoogleCalendarResponseError ? error.reason : undefined;
+    console.warn("video_google_connect_failed", { step, status: provider?.status, oauthCode: provider?.oauthCode, calendarError,
+      calendarElapsedMs: step === "calendar" && calendarStartedAt !== undefined ? Date.now() - calendarStartedAt : undefined });
     if (provider?.oauthCode === "invalid_client" || provider?.oauthCode === "unauthorized_client") return finish("client");
     if (provider?.oauthCode === "invalid_grant") return finish("state");
+    if (calendarError && step === "calendar") return finish("calendar-unconfirmed");
     return finish(step);
   }
 }

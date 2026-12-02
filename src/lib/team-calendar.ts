@@ -25,7 +25,8 @@ export const calendarEntrySchema = z.object({
     if (!entry.start_time || !entry.end_time) fail("Indica entrambi gli orari.");
     else {
       const start = DateTime.fromISO(`${entry.start_date}T${entry.start_time}`, { zone: TEAM_TIME_ZONE });
-      const end = DateTime.fromISO(`${entry.end_date}T${entry.end_time}`, { zone: TEAM_TIME_ZONE });
+      const endDate = entry.kind === "available" ? entry.start_date : entry.end_date;
+      const end = DateTime.fromISO(`${endDate}T${entry.end_time}`, { zone: TEAM_TIME_ZONE });
       if (end <= start) fail("L'orario finale deve essere successivo all'inizio.");
       if (start.toFormat("HH:mm") !== entry.start_time || end.toFormat("HH:mm") !== entry.end_time) fail("Orario non valido nel cambio dell'ora legale.");
     }
@@ -67,6 +68,28 @@ export function expandCalendarEntries(entries: CalendarEntry[], from: string, to
   const result: CalendarOccurrence[] = [];
   for (const entry of entries) {
     let day = DateTime.fromISO(entry.start_date, { zone: TEAM_TIME_ZONE });
+    const addOccurrence = (startDay: string, endDay: string) => {
+      const start = DateTime.fromISO(entry.all_day ? startDay : `${startDay}T${entry.start_time}`, { zone: TEAM_TIME_ZONE });
+      const end = entry.all_day
+        ? DateTime.fromISO(endDay, { zone: TEAM_TIME_ZONE }).plus({ days: 1 })
+        : DateTime.fromISO(`${endDay}T${entry.end_time}`, { zone: TEAM_TIME_ZONE });
+      if (end > start && end > rangeStart && start < rangeEnd) result.push({
+        id: `${entry.id}:${startDay}`, entryId: entry.id, memberId: entry.member_id, kind: entry.kind,
+        start: entry.all_day ? start.toISODate()! : start.toISO()!,
+        end: entry.all_day ? end.toISODate()! : end.toISO()!, allDay: entry.all_day,
+      });
+    };
+    if (entry.kind === "available" && !entry.all_day && !entry.repeats_weekly && entry.start_date !== entry.end_date) {
+      // Reuse the same local working hours on each selected day, not across the nights in between.
+      if (day < rangeStart) day = rangeStart;
+      const last = DateTime.fromISO(entry.end_date, { zone: TEAM_TIME_ZONE });
+      while (day <= last && day < rangeEnd) {
+        const date = day.toISODate()!;
+        addOccurrence(date, date);
+        day = day.plus({ days: 1 });
+      }
+      continue;
+    }
     const until = DateTime.fromISO(entry.repeat_until ?? entry.start_date, { zone: TEAM_TIME_ZONE });
     if (entry.repeats_weekly && day < rangeStart) {
       const weeks = Math.max(0, Math.floor(rangeStart.diff(day, "days").days / 7) - 1);
@@ -74,16 +97,7 @@ export function expandCalendarEntries(entries: CalendarEntry[], from: string, to
     }
     do {
       const startDay = day.toISODate()!;
-      const endDay = entry.repeats_weekly ? startDay : entry.end_date;
-      const start = entry.all_day ? day : DateTime.fromISO(`${startDay}T${entry.start_time}`, { zone: TEAM_TIME_ZONE });
-      const end = entry.all_day
-        ? DateTime.fromISO(endDay, { zone: TEAM_TIME_ZONE }).plus({ days: 1 })
-        : DateTime.fromISO(`${endDay}T${entry.end_time}`, { zone: TEAM_TIME_ZONE });
-      if (end > rangeStart && start < rangeEnd) result.push({
-        id: `${entry.id}:${startDay}`, entryId: entry.id, memberId: entry.member_id, kind: entry.kind,
-        start: entry.all_day ? start.toISODate()! : start.toISO()!,
-        end: entry.all_day ? end.toISODate()! : end.toISO()!, allDay: entry.all_day,
-      });
+      addOccurrence(startDay, entry.repeats_weekly ? startDay : entry.end_date);
       if (!entry.repeats_weekly) break;
       day = day.plus({ weeks: 1 });
     } while (day <= until && day < rangeEnd);

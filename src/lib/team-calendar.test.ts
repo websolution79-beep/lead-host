@@ -75,3 +75,24 @@ test("long absence detects overlapping recurring availability", () => {
 test("spring clock jump rejects nonexistent local times", () => {
   assert.equal(calendarEntrySchema.safeParse(fields({ ...base, start_date: "2027-03-28", end_date: "2027-03-28", start_time: "02:30", end_time: "04:00" })).success, false);
 });
+
+test("timed availability uses the same hours each day, including the last day", () => {
+  const entry = { ...base, end_date: "2026-10-27", start_time: "09:45", end_time: "12:30" };
+  const occurrences = expandCalendarEntries([entry], "2026-10-24", "2026-10-30");
+  assert.deepEqual(occurrences.map(event => [event.start, event.end]), [
+    ["2026-10-24T09:45:00.000+02:00", "2026-10-24T12:30:00.000+02:00"],
+    ["2026-10-25T09:45:00.000+01:00", "2026-10-25T12:30:00.000+01:00"],
+    ["2026-10-26T09:45:00.000+01:00", "2026-10-26T12:30:00.000+01:00"],
+    ["2026-10-27T09:45:00.000+01:00", "2026-10-27T12:30:00.000+01:00"],
+  ]);
+  assert.ok(occurrences.every(event => event.entryId === entry.id));
+  assert.equal(calendarEntriesOverlap(entry, { ...entry, start_time: "14:30", end_time: "19:00" }), false);
+  assert.equal(calendarEntrySchema.safeParse(fields({ ...entry, end_time: "08:00" })).success, false);
+});
+
+test("a timed absence over several days still blocks the full interval", () => {
+  const absence = { ...base, kind: "absent" as const, end_date: "2026-10-21" };
+  const [event] = expandCalendarEntries([absence], "2026-10-20", "2026-10-21");
+  assert.equal(event.start, "2026-10-19T09:00:00.000+02:00");
+  assert.equal(event.end, "2026-10-21T12:00:00.000+02:00");
+});

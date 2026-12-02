@@ -182,15 +182,16 @@ export function LeadVideoCall({ leadId }: { leadId: string }) {
     return () => controller.abort();
   }, [api, leadId]);
   const call = detail?.call;
-  const week = call ? `&day=${DateTime.fromISO(call.starts_at, { zone: TEAM_TIME_ZONE }).toISODate()}` : "";
+  const active = call && call.status !== "cancelled";
+  const week = active ? `&day=${DateTime.fromISO(call.starts_at, { zone: TEAM_TIME_ZONE }).toISODate()}` : "";
   return <div className="my-4 flex flex-wrap items-center gap-2">
-    <a className={button} href={`/admin/videochiamate?lead=${leadId}${week}`}><Video size={16} />{call ? "Gestisci videochiamata" : "Fissa videochiamata"}</a>
+    <a className={button} href={`/admin/videochiamate?lead=${leadId}${week}`}><Video size={16} />{active ? "Gestisci videochiamata" : "Fissa videochiamata"}</a>
     <button className={button} type="button" aria-label="Copia ID lead" title="Copia ID lead" onClick={async () => {
       try { await navigator.clipboard.writeText(leadId); setCopyStatus("ID lead copiato."); }
       catch { setCopyStatus("Copia non disponibile."); }
     }}><Copy size={16} /></button>
     {copyStatus && <span role="status" className="text-sm text-muted">{copyStatus}</span>}
-    {call && <span className="text-sm text-muted">{format(call.starts_at)} · {detail?.member || "Team"}{call.status !== "confirmed" ? " · Sincronizzazione in sospeso" : ""}</span>}
+    {call && <span className="text-sm text-muted">{format(call.starts_at)} · {detail?.member || "Team"}{call.status === "cancelled" ? " · Annullata" : call.status !== "confirmed" ? " · Sincronizzazione in sospeso" : ""}</span>}
     {call?.status === "confirmed" && call.meet_url?.startsWith("https://meet.google.com/") && <a className={button} href={call.meet_url} target="_blank" rel="noreferrer">Meet</a>}
     {error && <span className="text-sm text-muted">Stato appuntamento non disponibile.</span>}
   </div>;
@@ -234,6 +235,7 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
   const [demoCalls, setDemoCalls] = useState<Call[]>([]);
   const [version, reload] = useState(0);
   const [lead, setLead] = useState(demo || pilot ? demoLead : initialLead ?? "");
+  const [leadVerification, setLeadVerification] = useState<{ id: string; inPipeline: boolean; verified: boolean } | null>(null);
   const [manual, setManual] = useState(false);
   const [guest, setGuest] = useState(emptyGuest);
   const [search, setSearch] = useState("");
@@ -275,6 +277,14 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
   useEffect(() => {
     if (selected && manual && !moving) manualForm.current?.scrollIntoView({ block: "nearest" });
   }, [selected, manual, moving]);
+  useEffect(() => {
+    if (demo || pilot || manual || moving || !selected || !canSearch || !lead) return;
+    const controller = new AbortController();
+    api("?lead=" + encodeURIComponent(lead), undefined, controller.signal).then(result => {
+      if (!controller.signal.aborted) setLeadVerification({ id: lead, inPipeline: result.inPipeline, verified: result.verified });
+    }).catch(() => { /* Keep the pre-booking reminder when verification cannot be loaded. */ });
+    return () => controller.abort();
+  }, [api, canSearch, demo, lead, manual, moving, pilot, selected]);
 
   const people = new Map((schedule?.roster ?? []).map(m => [m.id, m]));
   const names = new Map((schedule?.names ?? []).map(l => [l.owner_request_id, nameOf(l)]));
@@ -434,6 +444,10 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
       }}>
       <p className="text-sm font-semibold">{people.get(selected.memberId)?.name} · {format(selected.startsAt)} · 30 min</p>
       {!moving && !manual && !lead && <p className="mt-1 text-sm text-amber-800">Seleziona un lead prima di confermare.</p>}
+      {!moving && !manual && !demo && !pilot && lead && leadVerification?.id === lead && leadVerification.inPipeline && !leadVerification.verified &&
+        <p role="status" className="mt-2 text-sm text-amber-900">Il lead passerà in Videochiamata. Se hai già completato la verifica, confermala nella scheda prima di proseguire.</p>}
+      {!moving && !manual && !demo && !pilot && canSearch && lead && leadVerification?.id !== lead &&
+        <p role="status" className="mt-2 text-sm text-amber-900">Se il lead è ancora in qualifica, conferma l&apos;eventuale verifica completata prima di prenotare.</p>}
       {!moving && manual && <fieldset className="mt-2 grid gap-2 sm:grid-cols-2" disabled={saving}>
         {([["firstName", "Nome", "given-name", "text", 80], ["lastName", "Cognome", "family-name", "text", 80],
           ["email", "Email", "email", "email", 254], ["phone", "Telefono", "tel", "tel", 32]] as const).map(([key, label, autocomplete, type, maxLength]) =>

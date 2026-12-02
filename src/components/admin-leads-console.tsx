@@ -1064,7 +1064,7 @@ export function AdminLeadsConsole({ showVideoCalls = false }: { showVideoCalls?:
           <div className="min-h-full bg-paper p-4 sm:rounded-xl sm:p-6 lg:mx-auto lg:max-w-6xl lg:p-8">
             {selectedRecord ? <LeadDetailPanel
               record={selectedRecord}
-              showVideoCalls={showVideoCalls && Boolean(detailRecord)}
+              showVideoCalls={showVideoCalls}
               canManage={canManageLeads}
               canManuallyPublishTelegram={canManuallyPublishTelegram}
               canPublishToPrime={canPublishToPrime}

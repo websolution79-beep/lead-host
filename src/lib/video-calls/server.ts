@@ -30,6 +30,7 @@ export type Host = {
 };
 export type VideoCall = {
   id: string; owner_request_id: string | null; member_id: string | null; guest_email: string;
+  created_by: string | null;
   guest_name: string | null; guest_phone: string | null;
   starts_at: string; next_starts_at: string | null; status: string; meet_url: string | null;
   operation_id: string; lease_until: string | null; updated_at: string;

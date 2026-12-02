@@ -12,11 +12,15 @@ class AdminApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 const id = "3ab23304-5bc5-412a-84b4-9f7d26801646";
-async function route({ enabled = true, status = 200, admin = false, pilot = false, allowed = false, booking = false } = {}) {
+const videoStage = "3ab23304-5bc5-412a-84b4-9f7d26801647";
+async function route({ enabled = true, status = 200, admin = false, pilot = false, allowed = false,
+  booking = false, leadStatus = "published", stageExists = true, googleFails = false, verified = false } = {}) {
   const context = createContext({ URL, Date });
   let tables = 0;
   const touched = [];
   const invited = [];
+  const stages = [];
+  const steps = [];
   let appointment;
   const unexpected = () => { throw Error("Unexpected Google request"); };
   function from(table) {
@@ -24,16 +28,29 @@ async function route({ enabled = true, status = 200, admin = false, pilot = fals
     touched.push(table);
     if (!booking) throw Error("Unexpected table access");
     const empty = { count: 0, data: [], error: null };
+    let excludedStatus;
     const query = {
-      select: () => query, eq: () => query, neq: () => query, in: () => query, lt: () => query, or: () => query, limit: () => query,
+      select: () => query, eq: () => query, neq: (column, value) => { if (column === "status") excludedStatus = value; return query; },
+      in: () => query, lt: () => query, or: () => query, limit: () => query, ilike: () => query, order: () => query,
       insert: row => { assert.equal(table, "team_video_calls"); appointment = row; return query; },
-      update: fields => { assert.equal(table, "team_video_calls"); appointment = { ...appointment, ...fields }; return query; },
+      update: fields => {
+        assert.equal(table, "team_video_calls");
+        if (fields.status === "confirmed") steps.push("confirmed");
+        appointment = { ...appointment, ...fields };
+        return query;
+      },
       single: async () => ({ data: appointment, error: null }),
       maybeSingle: async () => ({ error: null, data: table === "team_video_hosts" ? {
         enabled: true, google_calendar_id: "video-calendar", google_refresh_secret: "mock-secret",
       } : table === "profiles" || table === "team_members" ? { status: "active", id, profile_id: id }
-        : table === "owner_contacts" ? { email: "existing@example.invalid" } : appointment }),
+        : table === "owner_contacts" ? { email: "existing@example.invalid" }
+          : table === "owner_requests" ? { status: leadStatus, review_pipeline_stage_id: stages.at(-1)?.p_stage_id ?? id }
+            : table === "team_lead_verification_claims" ? verified ? { status: "confirmed" } : null
+              : appointment?.status === excludedStatus ? null : appointment }),
       then: resolve => {
+        if (table === "admin_lead_pipeline_stages") {
+          return Promise.resolve({ data: stageExists ? [{ id: videoStage }] : [], error: null }).then(resolve);
+        }
         assert.ok(table === "team_video_calls" || table === "team_calendar_entries", table);
         return Promise.resolve(empty).then(resolve);
       },
@@ -67,6 +84,9 @@ async function route({ enabled = true, status = 200, admin = false, pilot = fals
     "@/lib/team-calendar": { TEAM_TIME_ZONE: "Europe/Rome" },
     "@/lib/video-calls/google": booking
       ? { accessToken: async () => "mock-token", googleBusy: async () => [], syncGoogleEvent: async (_token, _calendar, row) => {
+        if (row.status === "cancelling") return null;
+        if (googleFails) throw Error("Google unavailable");
+        steps.push("google");
         invited.push(row.guest_email);
         return "https://meet.google.com/test";
       } }
@@ -81,11 +101,16 @@ async function route({ enabled = true, status = 200, admin = false, pilot = fals
       videoPilotFor: () => pilot ? { operator: "operator@example.invalid", member: "member@example.invalid" } : null,
       privateHeaders: {},
       publicCall,
-      videoDb: () => ({ from }),
+      videoDb: () => ({ from, rpc: async (name, args) => {
+        assert.equal(name, "move_owner_request_review_pipeline_stage");
+        stages.push(args);
+        steps.push("pipeline");
+        return { data: { id }, error: null };
+      } }),
     },
   };
   const api = await loadModule("../src/app/api/admin/video-calls/route.ts", modules);
-  return { api, tables: () => tables, touched, invited, appointment: () => appointment };
+  return { api, tables: () => tables, touched, invited, stages, steps, appointment: () => appointment };
 }
 const get = (query = "") => new NextRequest("https://example.invalid/api/admin/video-calls" + query);
 const post = (body) => new NextRequest("https://example.invalid/api/admin/video-calls", { method: "POST", body: JSON.stringify(body) });
@@ -166,4 +191,42 @@ test("booking from an existing lead still uses the saved contact and links the a
   assert.equal(call.guest_email, undefined);
   assert.equal(call.guest_phone, undefined);
   assert.deepEqual(r.invited, ["existing@example.invalid"]);
+  assert.deepEqual(r.stages, []);
+});
+
+const leadBooking = () => {
+  const { memberId, startsAt } = manualBooking();
+  return { action: "create", memberId, startsAt, leadId: id };
+};
+
+test("Google confirmation moves a lead still being qualified, without awarding compensation", async () => {
+  const r = await route({ booking: true, admin: true, leadStatus: "to_verify", verified: true });
+  const result = await r.api.POST(post(leadBooking()));
+  assert.equal(result.status, 200);
+  assert.deepEqual(r.steps, ["google", "pipeline", "confirmed"]);
+  assert.equal(r.stages[0].p_stage_id, videoStage);
+  assert.equal(r.stages[0].p_owner_request_id, id);
+  assert.equal(r.stages[0].p_actor_profile_id, id);
+  assert.ok(!r.touched.includes("team_lead_verification_claims"));
+  const { call: scheduled, inPipeline, verified } = await (await r.api.GET(get("?lead=" + id))).json();
+  assert.equal(scheduled.status, "confirmed");
+  assert.equal(inPipeline, true);
+  assert.equal(verified, true);
+  const cancelled = await r.api.POST(post({ action: "cancel", id: scheduled.id, updatedAt: scheduled.updated_at }));
+  assert.equal(cancelled.status, 200);
+  assert.equal((await (await r.api.GET(get("?lead=" + id))).json()).call.status, "cancelled");
+  assert.equal(r.stages.length, 1);
+});
+
+test("pipeline lead is not moved on Google failure or without a unique target and write access", async () => {
+  for (const [options, expected] of [
+    [{ admin: true, googleFails: true }, 202],
+    [{ admin: true, stageExists: false }, 409],
+    [{ admin: false }, 403],
+  ]) {
+    const r = await route({ booking: true, leadStatus: "to_verify", ...options });
+    assert.equal((await r.api.POST(post(leadBooking()))).status, expected);
+    assert.deepEqual(r.stages, []);
+    assert.deepEqual(r.invited, []);
+  }
 });

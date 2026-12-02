@@ -67,6 +67,19 @@ async function readCalls(from: string, to: string, memberId?: string, pilotGuest
 const intervals = (calls: VideoCall[]) => calls.flatMap(call =>
   [call.starts_at, call.next_starts_at].flatMap(time => time ? [{ start: time, end: slotEnd(time) }] : []));
 
+async function findVideoStage(db: ReturnType<typeof videoDb>) {
+  const stages = await db.from("admin_lead_pipeline_stages").select("id").ilike("name", "Videochiamata").limit(2);
+  if (stages.error) throw stages.error;
+  if (stages.data.length !== 1) throw new AdminApiError(409, "La pipeline deve avere una sola colonna chiamata Videochiamata.");
+  return stages.data[0].id as string;
+}
+
+async function leadStage(db: ReturnType<typeof videoDb>, leadId: string) {
+  const lead = await db.from("owner_requests").select("status,review_pipeline_stage_id").eq("id", leadId).maybeSingle();
+  if (lead.error) throw lead.error;
+  return lead.data;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const viewer = await authorize(request);
@@ -77,15 +90,29 @@ export async function GET(request: NextRequest) {
       if (!viewer.isSuperAdmin && !hasAdminPermission(viewer.permissions, "leads")) throw new AdminApiError(403, "Dettaglio lead non autorizzato.");
       const leadId = uuid.safeParse(query.get("lead"));
       if (!leadId.success) throw new AdminApiError(400, "Lead non valido.");
-      const result = await db.from("team_video_calls").select("*").eq("owner_request_id", leadId.data)
-        .neq("status", "cancelled").order("starts_at", { ascending: false }).limit(1).maybeSingle();
+      const ownerId = leadId.data;
+      const [result, lead, verification] = await Promise.all([
+        db.from("team_video_calls").select("*").eq("owner_request_id", ownerId)
+          .neq("status", "cancelled").order("starts_at", { ascending: false }).limit(1).maybeSingle(),
+        leadStage(db, ownerId),
+        db.from("team_lead_verification_claims").select("status").eq("owner_request_id", ownerId).eq("status", "confirmed").maybeSingle(),
+      ]);
       if (result.error) throw result.error;
-      if (!result.data) return json({ call: null });
-      const member = result.data.member_id ? await db.from("team_members").select("profile_id").eq("id", result.data.member_id).maybeSingle() : { data: null, error: null };
+      if (verification.error) throw verification.error;
+      const leadInfo = { inPipeline: lead?.status === "to_verify", verified: Boolean(verification.data) };
+      let call = result.data;
+      if (!call) {
+        const cancelled = await db.from("team_video_calls").select("*").eq("owner_request_id", ownerId)
+          .eq("status", "cancelled").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+        if (cancelled.error) throw cancelled.error;
+        call = cancelled.data;
+      }
+      if (!call) return json({ call: null, ...leadInfo });
+      const member = call.member_id ? await db.from("team_members").select("profile_id").eq("id", call.member_id).maybeSingle() : { data: null, error: null };
       if (member.error) throw member.error;
       const person = member.data ? await db.from("profiles").select("first_name,last_name").eq("id", member.data.profile_id).maybeSingle() : null;
       if (person?.error) throw person.error;
-      return json({ call: publicCall(result.data as VideoCall), member: [person?.data?.first_name, person?.data?.last_name].filter(Boolean).join(" ") });
+      return json({ call: publicCall(call as VideoCall), member: [person?.data?.first_name, person?.data?.last_name].filter(Boolean).join(" "), ...leadInfo });
     }
     if (query.has("leadSearch")) {
       if (!viewer.isSuperAdmin && !hasAdminPermission(viewer.permissions, "leads")) throw new AdminApiError(403, "Ricerca lead non autorizzata.");
@@ -220,6 +247,13 @@ export async function POST(request: NextRequest) {
       }
     }
     const creating = input.action === "create" || input.action === "create-manual";
+    const newLeadId = input.action === "create" && !viewer.pilot ? input.leadId : null;
+    if (newLeadId && (await leadStage(db, newLeadId))?.status === "to_verify") {
+      if (!viewer.isSuperAdmin && !hasAdminPermission(viewer.permissions, "leads", "write")) {
+        throw new AdminApiError(403, "Serve il permesso di gestione Lead per prenotare dalla pipeline.");
+      }
+      await findVideoStage(db);
+    }
     const memberId = creating ? input.memberId : existing!.member_id;
     if (!memberId) throw new AdminApiError(409, "Il membro associato non esiste piu.");
     if (pilotId && memberId !== pilotId) throw new AdminApiError(403, "Membro escluso dal pilota.");
@@ -243,7 +277,7 @@ export async function POST(request: NextRequest) {
     const stamp = { updated_at: now.toISOString(), updated_by: viewer.profile.id, lease_until: new Date(now.getTime() + 60_000).toISOString() };
     let reservation;
     if (creating) {
-      const ownerId = !viewer.pilot && input.action === "create" ? input.leadId : null;
+      const ownerId = newLeadId;
       const contact = ownerId ? await db.from("owner_contacts").select("email").eq("owner_request_id", ownerId).maybeSingle() : null;
       if (contact?.error) throw contact.error;
       const email = input.action === "create-manual" ? input.guest.email : contact?.data?.email?.trim();
@@ -270,6 +304,18 @@ export async function POST(request: NextRequest) {
     const locked = () => db.from("team_video_calls").update({ lease_until: null }).eq("id", row.id).eq("updated_at", row.updated_at);
     try {
       const meet = await syncGoogleEvent(connection.token, connection.calendar, row);
+      if (row.status === "creating" && row.owner_request_id && !viewer.pilot) {
+        const lead = await leadStage(db, row.owner_request_id);
+        if (lead?.status === "to_verify") {
+          const stageId = await findVideoStage(db);
+          if (lead.review_pipeline_stage_id !== stageId) {
+            const moved = await db.rpc("move_owner_request_review_pipeline_stage", {
+              p_owner_request_id: row.owner_request_id, p_stage_id: stageId, p_actor_profile_id: row.created_by ?? viewer.profile.id,
+            });
+            if (moved.error) throw moved.error;
+          }
+        }
+      }
       const saved = await db.from("team_video_calls").update({
         status: row.status === "cancelling" ? "cancelled" : "confirmed", starts_at: row.next_starts_at ?? row.starts_at,
         next_starts_at: null, meet_url: meet, lease_until: null, updated_at: new Date().toISOString(),

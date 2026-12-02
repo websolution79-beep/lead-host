@@ -26,7 +26,7 @@ type AppointmentCommand = ({ action: "create"; leadId: string } & Slot)
 type Lead = { owner_request_id: string; first_name: string | null; last_name: string | null };
 type Schedule = {
   roster: Person[]; calls: Call[]; availability: { memberId: string; verified: boolean; free: string[] }[];
-  viewer: { memberId: string | null; connected: boolean }; names: Lead[];
+  viewer: { memberId: string | null; connected: boolean; canConnectGoogle: boolean }; names: Lead[];
 };
 const nameOf = (lead?: Lead) => [lead?.first_name, lead?.last_name].filter(Boolean).join(" ");
 const connectGoogle = () => window.location.assign("/api/admin/video-calls/google/connect");
@@ -43,6 +43,7 @@ const googleConnectionErrors = new Map([
   ["availability", "Google non ha consentito la verifica delle fasce occupate del calendario principale."],
   ["calendar", "Google non ha completato la creazione o la verifica del calendario Lead Host."],
   ["calendar-permission", "L'accesso alla lista dei calendari non e stato autorizzato."],
+  ["not-bookable", "Il collegamento Google e riservato ai membri abilitati alle videochiamate."],
   ["calendar-unconfirmed", "Google non ha confermato il calendario. Prima di riprovare, controlla se Videochiamate Lead Host compare nella lista dei tuoi calendari Google. Se compare, avvisa Lead Host per evitare duplicati."],
   ["storage", "Lead Host non ha potuto salvare il collegamento. Contatta l'amministratore prima di riprovare."],
   ["meet", "Google Meet non risulta disponibile sul calendario Lead Host di questo account."],
@@ -68,7 +69,7 @@ function demoSchedule(date: string, calls: Call[]): Schedule {
   });
   const end = week.plus({ days: 7 }).toMillis();
   return {
-    roster: demoRoster, availability, viewer: { memberId: null, connected: false },
+    roster: demoRoster, availability, viewer: { memberId: null, connected: false, canConnectGoogle: false },
     calls: calls.filter(call => Date.parse(call.starts_at) >= week.toMillis() && Date.parse(call.starts_at) < end),
     names: [{ owner_request_id: demoLead, first_name: "Proprietario", last_name: "di esempio" }],
   };
@@ -381,8 +382,10 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
       </div>
       {schedule?.viewer.memberId && (schedule.viewer.connected ?
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} aria-expanded={calendarSettingsOpen} onClick={() => setCalendarSettingsOpen(open => !open)}>Calendari da controllare</button>
-          <button type="button" className={button} onClick={connectGoogle}>Ricollega Google</button>
+          {schedule.viewer.canConnectGoogle && <>
+            <button type="button" className={button} aria-expanded={calendarSettingsOpen} onClick={() => setCalendarSettingsOpen(open => !open)}>Calendari da controllare</button>
+            <button type="button" className={button} onClick={connectGoogle}>Ricollega Google</button>
+          </>}
           <button type="button" className={button} onClick={async () => {
             if (!window.confirm("Scollegare Google? Gli appuntamenti gia creati non verranno cancellati.")) return;
             try {
@@ -392,9 +395,9 @@ export function TeamVideoCalendar({ initialLead, initialDay, canSearch, googleRe
               setFeedback("Google Calendar scollegato."); reload(n => n + 1);
             } catch (e) { setError((e as Error).message); }
           }}>Scollega Google</button></div>
-        : <button type="button" className={button} onClick={connectGoogle}>Collega Google Calendar</button>)}
+        : schedule.viewer.canConnectGoogle && <button type="button" className={button} onClick={connectGoogle}>Collega Google Calendar</button>)}
     </div>
-    {schedule?.viewer.connected && calendarSettingsOpen && <GoogleCalendarPreferences onSaved={() => { setSelected(null); reload(n => n + 1); }} />}
+    {schedule?.viewer.canConnectGoogle && schedule.viewer.connected && calendarSettingsOpen && <GoogleCalendarPreferences onSaved={() => { setSelected(null); reload(n => n + 1); }} />}
     {feedback && <p role="status" className="text-sm font-semibold text-emerald-800">{feedback}</p>}
     {(error || loadError) && <p role="alert" className="text-sm font-semibold text-red-700">{error || loadError}</p>}
     {unresolved.length > 0 && <p className="text-sm text-amber-800">Disponibilita non verificabile: {unresolved.join(", ")}.</p>}

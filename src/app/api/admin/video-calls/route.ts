@@ -148,7 +148,9 @@ export async function GET(request: NextRequest) {
         active: m.status === "active" && person?.status === "active", enabled: host?.enabled === true,
         connected: Boolean(host?.google_refresh_secret && host.google_calendar_id) };
     });
-    const viewerInfo = { isSuperAdmin: viewer.isSuperAdmin, memberId: viewer.teamMemberId, connected: roster.some(m => m.id === viewer.teamMemberId && m.connected) };
+    const viewerHost = roster.find(m => m.id === viewer.teamMemberId);
+    const viewerInfo = { isSuperAdmin: viewer.isSuperAdmin, memberId: viewer.teamMemberId,
+      connected: Boolean(viewerHost?.connected), canConnectGoogle: Boolean(viewerHost?.active && viewerHost.enabled) };
     if (query.get("settings") === "1") {
       if (!viewer.isSuperAdmin) throw new AdminApiError(403, "Ruolo Super Admin richiesto.");
       return json({ roster, viewer: viewerInfo });

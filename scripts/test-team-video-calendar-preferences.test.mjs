@@ -7,10 +7,10 @@ import { NextRequest, NextResponse } from "next/server.js";
 import ts from "typescript";
 import { z } from "zod";
 
-async function loadRoute({ email = "member@example.invalid", pilot = false } = {}) {
+async function loadRoute({ email = "member@example.invalid", pilot = false, enabled = true, hostExists = true, revokedOnSave = false } = {}) {
   const memberMatches = [];
   const writes = [];
-  const connection = { google_calendar_id: "video-calendar", google_refresh_secret: "mock-secret", google_busy_calendar_ids: null };
+  const connection = { enabled, google_subject: "subject", google_calendar_id: "video-calendar", google_refresh_secret: "mock-secret", google_busy_calendar_ids: null };
   class GoogleError extends Error {}
   const modules = {
     "node:crypto": crypto, "next/server": { NextResponse }, zod: { z },
@@ -24,14 +24,22 @@ async function loadRoute({ email = "member@example.invalid", pilot = false } = {
       videoDb: () => ({ from: table => {
         assert.equal(table, "team_video_hosts");
         let updated = false;
+        let otherMember = false;
+        let requireEnabled = false;
         const query = {
           select: () => query,
           eq: (field, value) => {
             if (field === "member_id") memberMatches.push(value);
+            if (field === "enabled") requireEnabled = value;
             return query;
           },
+          neq: () => { otherMember = true; return query; },
           update: values => { updated = true; writes.push(values); return query; },
-          maybeSingle: async () => ({ data: updated ? { member_id: "signed-in-member" } : connection, error: null }),
+          maybeSingle: async () => ({
+            data: otherMember || !hostExists || (updated && requireEnabled && revokedOnSave) ? null
+              : updated ? { member_id: "signed-in-member" } : connection,
+            error: null,
+          }),
         };
         return query;
       } }),
@@ -39,11 +47,18 @@ async function loadRoute({ email = "member@example.invalid", pilot = false } = {
     "@/lib/video-calls/google": {
       accessToken: async () => "mock-token",
       listGoogleCalendars: async () => [{ id: "primary" }, { id: "work" }],
-      googleBusy: async (_token, _start, _end, ids) => { if (!ids.includes("work")) throw new Error("blocked"); return []; },
+      googleBusy: async (_token, _start, _end, ids) => { if (ids && !ids.includes("work")) throw new Error("blocked"); return []; },
+      callbackPath: "/api/admin/video-calls/google/callback",
+      googleConfig: () => ({ origin, id: "demo-client", redirect: origin + "/api/admin/video-calls/google/callback" }),
+      googleScopes: ["openid"],
+      seal: () => "mock-state",
+      open: () => JSON.stringify({ exp: Date.now() + 60_000, profileId: "profile", nonce: "state", verifier: "verifier" }),
+      oauthToken: async () => ({ access_token: "mock-token", refresh_token: "mock-refresh" }),
+      googleSubject: async () => ({ sub: "subject" }),
+      videoGoogleCalendar: async (_token, existing) => { assert.equal(existing, "video-calendar"); return { id: existing }; },
       maxBusyCalendars: 20,
       GoogleError,
-      ...Object.fromEntries(["callbackPath", "videoGoogleCalendar", "googleConfig", "googleScopes", "googleEmailScope",
-        "googleCalendarListScope", "googleSubject", "oauthToken", "open", "seal", "GoogleCalendarResponseError"].map(name => [name, undefined])),
+      ...Object.fromEntries(["googleEmailScope", "googleCalendarListScope", "GoogleCalendarResponseError"].map(name => [name, undefined])),
     },
   };
   const context = createContext({ URL, URLSearchParams, Date });
@@ -87,4 +102,44 @@ test("the test operator cannot read or change the pilot member's calendars", asy
   assert.equal((await route.GET(new NextRequest(url), context)).status, 403);
   assert.equal((await route.POST(post({ ids: ["work"] }), context)).status, 403);
   assert.deepEqual(memberMatches, []);
+});
+
+const actionContext = action => ({ params: Promise.resolve({ action }) });
+const getAction = action => new NextRequest(origin + "/api/admin/video-calls/google/" + action);
+
+test("members not bookable cannot start or finish OAuth or change calendar preferences", async () => {
+  for (const options of [{ enabled: false }, { hostExists: false }]) {
+    const { route, writes } = await loadRoute(options);
+    for (const action of ["connect", "callback"]) {
+      const response = await route.GET(getAction(action), actionContext(action));
+      assert.equal(new URL(response.headers.get("location")).searchParams.get("google"), "not-bookable");
+    }
+    assert.equal((await route.GET(new NextRequest(url), context)).status, 403);
+    assert.equal((await route.POST(post({ ids: ["work"] }), context)).status, 403);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test("a non-bookable member can still disconnect; a bookable member can start OAuth", async () => {
+  const disabled = await loadRoute({ enabled: false });
+  const disconnect = new NextRequest(origin + "/api/admin/video-calls/google/disconnect", {
+    method: "POST", headers: { origin, "X-LeadHost-Video": "1" },
+  });
+  assert.equal((await disabled.route.POST(disconnect, actionContext("disconnect"))).status, 204);
+  assert.equal(disabled.writes.length, 1);
+  assert.equal(disabled.writes[0].google_refresh_secret, null);
+  const enabled = await loadRoute();
+  const response = await enabled.route.GET(getAction("connect"), actionContext("connect"));
+  assert.equal(new URL(response.headers.get("location")).hostname, "accounts.google.com");
+});
+
+test("OAuth saves the existing connection only while the host stays enabled", async () => {
+  for (const revokedOnSave of [false, true]) {
+    const { route } = await loadRoute({ revokedOnSave });
+    const request = new NextRequest(origin + "/api/admin/video-calls/google/callback?state=state&code=demo", {
+      headers: { cookie: "leadhost_video_google=mock-state" },
+    });
+    const response = await route.GET(request, actionContext("callback"));
+    assert.equal(new URL(response.headers.get("location")).searchParams.get("google"), revokedOnSave ? "not-bookable" : "connected");
+  }
 });

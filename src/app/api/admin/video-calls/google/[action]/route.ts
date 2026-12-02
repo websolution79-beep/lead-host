@@ -11,12 +11,14 @@ const cookie = "leadhost_video_google";
 type State = { nonce: string; verifier: string; profileId: string; exp: number; calendars?: boolean };
 const selection = z.object({ ids: z.array(z.string().min(1).max(1024)).min(1).max(maxBusyCalendars) }).strict();
 const calendarJson = (body: object, status = 200) => NextResponse.json(body, { status, headers: privateHeaders });
+const notBookable = "Il collegamento Google e riservato ai membri abilitati alle videochiamate.";
 
 async function calendarSettings(memberId: string, ids?: string[]) {
   const db = videoDb();
-  const entry = await db.from("team_video_hosts").select("google_calendar_id,google_refresh_secret,google_busy_calendar_ids").eq("member_id", memberId).maybeSingle();
+  const entry = await db.from("team_video_hosts").select("enabled,google_calendar_id,google_refresh_secret,google_busy_calendar_ids").eq("member_id", memberId).maybeSingle();
   if (entry.error) return calendarJson({ error: "Impostazioni Google non disponibili." }, 503);
   const host = entry.data;
+  if (!host?.enabled) return calendarJson({ error: notBookable }, 403);
   if (!host?.google_refresh_secret || !host.google_calendar_id) {
     return calendarJson({ error: "Collega prima Google Calendar." }, 409);
   }
@@ -37,7 +39,7 @@ async function calendarSettings(memberId: string, ids?: string[]) {
     try { await googleBusy(token, now.toISOString(), new Date(now.getTime() + 60_000).toISOString(), ids); }
     catch { return calendarJson({ error: "Google non riesce a verificare tutti i calendari selezionati. Controlla l'accesso e riprova." }, 409); }
     const saved = await db.from("team_video_hosts").update({ google_busy_calendar_ids: ids })
-      .eq("member_id", memberId).eq("google_refresh_secret", host.google_refresh_secret).select("member_id").maybeSingle();
+      .eq("member_id", memberId).eq("enabled", true).eq("google_refresh_secret", host.google_refresh_secret).select("member_id").maybeSingle();
     if (saved.error) return calendarJson({ error: "Impossibile salvare i calendari." }, 503);
     if (!saved.data) return calendarJson({ error: "Il collegamento Google e cambiato. Aggiorna l'elenco." }, 409);
     return calendarJson({ calendars, selected: ids });
@@ -58,6 +60,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (pilot && session.profile.email.toLowerCase() !== pilot.member) return new NextResponse(null, { status: 403 });
   const memberId = session.teamAccess.memberId;
   if (action === "calendars") return calendarSettings(memberId);
+  if (action !== "connect" && action !== "callback") return new NextResponse(null, { status: 404 });
   const settings = new URL("/admin/videochiamate", request.url);
   let step = "config";
   let calendarStartedAt: number | undefined;
@@ -72,6 +75,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   try {
     const config = googleConfig();
     if (request.nextUrl.origin !== config.origin) return new NextResponse(null, { status: 400 });
+    const db = videoDb();
+    step = "storage";
+    const eligibility = await db.from("team_video_hosts").select("enabled").eq("member_id", memberId).maybeSingle();
+    if (eligibility.error) throw eligibility.error;
+    if (!eligibility.data?.enabled) return finish("not-bookable");
     if (action === "connect") {
       const state: State = {
         nonce: randomBytes(24).toString("base64url"), verifier: randomBytes(32).toString("base64url"),
@@ -92,7 +100,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       response.headers.set("Cache-Control", "private, no-store");
       return response;
     }
-    if (action !== "callback") return new NextResponse(null, { status: 404 });
     step = "state";
     const encoded = request.cookies.get(cookie)?.value;
     const code = request.nextUrl.searchParams.get("code");
@@ -112,11 +119,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (pilot && (!email_verified || email?.toLowerCase() !== pilot.member)) {
       return finish("pilot-account");
     }
-    const db = videoDb();
     step = "storage";
-    const existing = await db.from("team_video_hosts").select("google_subject,google_calendar_id").eq("member_id", memberId).maybeSingle();
+    const existing = await db.from("team_video_hosts").select("enabled,google_subject,google_calendar_id").eq("member_id", memberId).maybeSingle();
+    if (existing.error) throw existing.error;
+    if (!existing.data?.enabled) return finish("not-bookable");
     const duplicate = await db.from("team_video_hosts").select("member_id").eq("google_subject", sub).neq("member_id", memberId).maybeSingle();
-    if (existing.error || duplicate.error) throw existing.error ?? duplicate.error;
+    if (duplicate.error) throw duplicate.error;
     if (duplicate.data || (existing.data?.google_subject && existing.data.google_subject !== sub)) return finish("account");
     if (state.calendars && !existing.data?.google_calendar_id) return finish("calendar-permission");
     step = "availability";
@@ -127,11 +135,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const calendar = await videoGoogleCalendar(token.access_token, existing.data?.google_calendar_id);
     if (calendar.meetUnsupported && existing.data?.google_calendar_id) return finish("meet");
     step = "storage";
-    const result = await db.from("team_video_hosts").upsert({
-      member_id: memberId, google_subject: sub, google_calendar_id: calendar.id,
+    const result = await db.from("team_video_hosts").update({
+      google_subject: sub, google_calendar_id: calendar.id,
       google_refresh_secret: calendar.meetUnsupported ? null : seal(token.refresh_token, memberId),
-    });
+    }).eq("member_id", memberId).eq("enabled", true).select("member_id").maybeSingle();
     if (result.error) throw result.error;
+    if (!result.data) return finish("not-bookable");
     return finish(calendar.meetUnsupported ? "meet" : state.calendars ? "calendars-connected" : "connected");
   } catch (error) {
     // Never log Google's response, callback URL, tokens, state, or account details.

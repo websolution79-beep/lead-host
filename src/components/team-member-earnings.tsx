@@ -265,6 +265,7 @@ export function TeamMemberEarnings({ previewMemberId }: { previewMemberId?: stri
             <select className="filter-select shadow-sm" value={eventType} onChange={(event) => { setEventType(event.target.value); setPage(1); }}>
               <option value="">Tutte le attività</option>
               <option value="lead_verification">Verifica Lead</option>
+              <option value="lead_verification_reversal">Storno verifica: lead scartato</option>
               <option value="prime_first_activation">Nuovo PM PRIME</option>
               <option value="prime_renewal">Rinnovo PM PRIME</option>
               <option value="prime_lead_purchase">Acquisto Lead PM PRIME</option>
@@ -406,6 +407,7 @@ function getActiveRules(rules: EarningsPayload["rules"]) {
 
 function eventTypeLabel(type: string) {
   if (type === "lead_verification") return "Verifica Lead";
+  if (type === "lead_verification_reversal") return "Storno verifica: lead scartato";
   if (type === "prime_first_activation") return "Nuovo PRIME";
   if (type === "prime_renewal") return "Rinnovo PRIME";
   if (type === "prime_lead_purchase") return "Acquisto Lead PRIME";

@@ -6,6 +6,7 @@ const filtersSchema = z.object({
   status: z.enum(["accrued", "pending_attribution", "voided"]).optional(),
   eventType: z.enum([
     "lead_verification",
+    "lead_verification_reversal",
     "prime_first_activation",
     "prime_renewal",
     "prime_lead_purchase",

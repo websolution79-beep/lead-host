@@ -14,6 +14,7 @@ const querySchema = z.object({
   eventType: z
     .enum([
       "lead_verification",
+      "lead_verification_reversal",
       "prime_first_activation",
       "prime_renewal",
       "prime_lead_purchase",
@@ -194,6 +195,7 @@ function csvCell(value: string) {
 
 function eventTypeLabel(type: string) {
   if (type === "lead_verification") return "Verifica Lead";
+  if (type === "lead_verification_reversal") return "Storno verifica: lead scartato";
   if (type === "prime_first_activation") return "Nuovo PM PRIME";
   if (type === "prime_renewal") return "Rinnovo PM PRIME";
   if (type === "prime_lead_purchase") return "Acquisto Lead PM PRIME";

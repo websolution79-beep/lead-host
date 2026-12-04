@@ -187,6 +187,28 @@ try {
   assert.equal((await buy(1)).replayed,true);checks++;await expectError(buy(12),"booking_call_disabled");
   await refund(1);assert.equal((await booking(1)).status,"refunded");checks++;
   checks += await testBookingWorkflow({ db, sql, one, expectError, makeLead, buy, booking, refund, count, lead, request, token, uuid, buyer, admin, qualifier, qualifierProfile, promoter, promoterProfile });
+  const reject = n => db.query("update owner_requests set status='not_publishable' where id=$1", [request(n)]);
+  const reversals = n => db.query("select member_id, amount_cents, metadata from team_compensation_events where owner_request_id=$1 and event_type='lead_verification_reversal'", [request(n)]);
+  await makeLead(31);
+  await makeLead(32, { claim: false });
+  await makeLead(33);
+  await reject(33);
+  await db.exec(await sql("202612040001_reverse_verification_on_rejection"));
+  await db.exec(await sql("202612040001_reverse_verification_on_rejection"));
+  const original = await one("update team_compensation_events set amount_cents=425 where owner_request_id=$1 and event_type='lead_verification' returning id", [request(31)]);
+  await reject(31);
+  await reject(32);
+  const [reversal] = (await reversals(31)).rows;
+  assert.equal(reversal.member_id, qualifier);
+  assert.equal(reversal.amount_cents, -425);
+  assert.equal(reversal.metadata.reverses_compensation_event_id, original.id);
+  assert.equal((await one("select sum(amount_cents)::int net from team_compensation_events where owner_request_id=$1 and status='accrued'", [request(31)])).net, 0);
+  assert.equal((await reversals(32)).rows.length, 0);
+  assert.equal((await reversals(33)).rows.length, 0);
+  await db.query("update owner_requests set status='to_verify' where id=$1", [request(31)]);
+  await reject(31);
+  assert.equal((await reversals(31)).rows.length, 1);
+  checks += 7;
   for(const f of originalFunctions){assert.equal((await one("select pg_get_functiondef($1) body",[f.oid])).body,f.body);checks++;}
   console.log(JSON.stringify({passed:true,checks,isolatedPostgres:true,oldPurchaseAndRefundFunctionsUnchanged:true,atomicRollback:true,retries:true,fullRefundIncludesFee:true,bookingOnlyReversal:true,pendingAttributionPair:true,productionReads:0,productionWrites:0}));
 } finally { await db.close(); }

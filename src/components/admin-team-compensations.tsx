@@ -16,6 +16,7 @@ import { AdminTeamPayouts } from "@/components/admin-team-payouts";
 type EventStatus = "accrued" | "pending_attribution" | "voided";
 type EventType =
   | "lead_verification"
+  | "lead_verification_reversal"
   | "prime_first_activation"
   | "prime_renewal"
   | "prime_lead_purchase"
@@ -310,6 +311,7 @@ const statusOptions = [
 ];
 const eventTypeOptions = [
   { value: "lead_verification", label: "Verifica Lead" },
+  { value: "lead_verification_reversal", label: "Storno verifica: lead scartato" },
   { value: "prime_first_activation", label: "Prima attivazione PRIME" },
   { value: "prime_renewal", label: "Rinnovo PRIME" },
   { value: "prime_lead_purchase", label: "Acquisto Lead PRIME" },

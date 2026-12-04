@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { AdminApiError, adminApiErrorResponse, requireSuperAdmin } from "@/lib/admin/auth";
+import { addReversalLeadDetails } from "@/lib/team-compensation/reversal-leads";
 
 const filtersSchema = z.object({
   status: z.enum(["accrued", "pending_attribution", "voided"]).optional(),
@@ -60,7 +61,9 @@ export async function GET(request: NextRequest) {
       throw new Error(error?.message ?? "Compensi Team non disponibili.");
     }
 
-    return NextResponse.json(data);
+    const report = data as { events?: Array<{ id: string; eventType: string; leadTitle?: string | null }> };
+    const events = await addReversalLeadDetails(supabase, report.events ?? []);
+    return NextResponse.json({ ...report, events });
   } catch (error) {
     return adminApiErrorResponse(error);
   }

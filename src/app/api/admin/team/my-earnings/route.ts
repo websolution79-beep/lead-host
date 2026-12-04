@@ -5,6 +5,7 @@ import {
   requireActiveTeamMember,
   requireSuperAdmin,
 } from "@/lib/admin/auth";
+import { addReversalLeadDetails, type ReversalLeadDetails } from "@/lib/team-compensation/reversal-leads";
 
 const querySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -32,7 +33,8 @@ type RpcResult = {
   error: { message?: string } | null;
 };
 
-type ExportEvent = {
+type ExportEvent = ReversalLeadDetails & {
+  id: string;
   eventType: string;
   status: string;
   amountCents: number;
@@ -87,7 +89,7 @@ export async function GET(request: NextRequest) {
     };
 
     if (query.format === "csv") {
-      const events = await loadAllEvents(rpc, teamMemberId, query);
+      const events = await loadAllEvents(supabase, rpc, teamMemberId, query);
       return new NextResponse(toCsv(events), {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
@@ -114,9 +116,11 @@ export async function GET(request: NextRequest) {
       throw new Error(reportResult.error?.message ?? "Report guadagni non disponibile.");
     }
 
+    const events = await addReversalLeadDetails(supabase, (reportResult.data.events as ExportEvent[] | undefined) ?? [], teamMemberId);
     return NextResponse.json({
       ...baseResult.data,
       ...reportResult.data,
+      events,
       lifetimeSummary: baseResult.data.summary,
     });
   } catch (error) {
@@ -141,6 +145,7 @@ function reportArgs(
 }
 
 async function loadAllEvents(
+  supabase: Awaited<ReturnType<typeof requireActiveTeamMember>>["supabase"],
   rpc: {
     rpc: (
       fn: "get_team_member_earnings_report",
@@ -162,7 +167,7 @@ async function loadAllEvents(
     if (result.error || !result.data) {
       throw new Error(result.error?.message ?? "Esportazione guadagni non disponibile.");
     }
-    events.push(...((result.data.events as ExportEvent[] | undefined) ?? []));
+    events.push(...await addReversalLeadDetails(supabase, (result.data.events as ExportEvent[] | undefined) ?? [], memberId));
     const pagination = result.data.pagination as { totalPages?: number } | undefined;
     totalPages = Math.min(pagination?.totalPages ?? 1, 100);
     page += 1;
@@ -173,16 +178,18 @@ async function loadAllEvents(
 
 function toCsv(events: ExportEvent[]) {
   const rows = [
-    ["Data", "Attività", "Descrizione", "Property Manager", "Lead", "Importo", "Pagato", "Stato"],
+    ["Data", "Attività", "Descrizione", "Property Manager", "Lead", "Importo", "Pagato", "Stato", "Riferimento lead", "Proprietario"],
     ...events.map((event) => [
       new Intl.DateTimeFormat("it-IT", { dateStyle: "short", timeStyle: "short" }).format(new Date(event.occurredAt)),
       eventTypeLabel(event.eventType),
       event.description,
       [event.propertyManagerFirstName, event.propertyManagerLastName].filter(Boolean).join(" "),
-      event.leadTitle ?? "",
+      csvUserText(event.leadTitle),
       (event.amountCents / 100).toFixed(2).replace(".", ","),
       (event.paidCents / 100).toFixed(2).replace(".", ","),
       event.status === "voided" ? "Annullato" : "Maturato",
+      event.leadReference ?? "",
+      csvUserText(event.leadOwnerName),
     ]),
   ];
 
@@ -191,6 +198,11 @@ function toCsv(events: ExportEvent[]) {
 
 function csvCell(value: string) {
   return `"${value.replace(/"/g, '""')}"`;
+}
+
+function csvUserText(value?: string | null) {
+  const text = value ?? "";
+  return /^\s*[=+@-]/.test(text) ? "'" + text : text;
 }
 
 function eventTypeLabel(type: string) {

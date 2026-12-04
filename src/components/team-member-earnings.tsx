@@ -28,6 +28,8 @@ type EarningsEvent = {
   propertyManagerFirstName: string | null;
   propertyManagerLastName: string | null;
   leadTitle: string | null;
+  leadReference?: string;
+  leadOwnerName?: string;
 };
 
 type EarningsPayout = {
@@ -335,7 +337,9 @@ export function TeamMemberEarnings({ previewMemberId }: { previewMemberId?: stri
                       <span className="text-xs font-semibold text-slate-500">{formatDateTime(event.occurredAt)}</span>
                     </div>
                     <h3 className="mt-2 break-words font-semibold text-ink">{event.description}</h3>
-                    {event.leadTitle ? <p className="mt-1 text-sm text-muted">Lead: {event.leadTitle}</p> : null}
+                    {event.leadTitle || event.leadReference || event.leadOwnerName ? <p className="mt-1 break-words text-sm text-muted">
+                      Lead: {[event.leadTitle, event.leadOwnerName, event.leadReference].filter(Boolean).join(" · ")}
+                    </p> : null}
                     {propertyManagerName(event) ? <p className="mt-1 text-sm text-muted">Property Manager: {propertyManagerName(event)}</p> : null}
                   </div>
                   <div className="shrink-0 text-left sm:text-right">

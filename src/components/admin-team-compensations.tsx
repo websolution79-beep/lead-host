@@ -49,6 +49,8 @@ type CompensationEvent = {
   propertyManagerLastName: string | null;
   propertyManagerEmail: string | null;
   leadTitle: string | null;
+  leadReference?: string;
+  leadOwnerName?: string;
 };
 
 type DashboardPayload = {
@@ -261,8 +263,10 @@ export function AdminTeamCompensations() {
                   <p className="mt-2 text-xs leading-5 text-muted">
                     {event.memberId ? `Collaboratore: ${displayName({ firstName: event.memberFirstName, lastName: event.memberLastName, email: event.memberEmail ?? "" })}` : "Collaboratore non ancora attribuito"}
                     {event.propertyManagerEmail ? ` · PM: ${displayName({ firstName: event.propertyManagerFirstName, lastName: event.propertyManagerLastName, email: event.propertyManagerEmail })}` : ""}
-                    {event.leadTitle ? ` · Lead: ${event.leadTitle}` : ""}
                   </p>
+                  {event.leadTitle || event.leadReference || event.leadOwnerName ? <p className="mt-1 break-words text-sm text-muted">
+                    Lead: {[event.leadTitle, event.leadOwnerName, event.leadReference].filter(Boolean).join(" · ")}
+                  </p> : null}
                 </div>
                 <div className="flex flex-col gap-2 lg:min-w-56 lg:items-end">
                   <strong className={event.amountCents < 0 ? "text-lg text-red-600" : "text-lg text-green"}>{formatCurrencyCents(event.amountCents)}</strong>

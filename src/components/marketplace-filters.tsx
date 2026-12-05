@@ -17,7 +17,7 @@ type AvailabilityFilter =
   | "exclusive_available"
   | "last_availability"
   | "unavailable";
-type LeadTypeFilter = "all" | "in_target" | "verified";
+type LeadTypeFilter = "all" | "in_target" | "verified" | "gold";
 
 type MarketplaceFiltersProps = {
   leads: MarketplaceLead[];
@@ -37,6 +37,7 @@ export function MarketplaceFilters({
     useState<AvailabilityFilter>("all");
   const [leadType, setLeadType] = useState<LeadTypeFilter>("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const hasGold = leads.some(lead => lead.gold);
 
   const regions = useMemo(
     () => ITALY_GEO.map((item) => item.region),
@@ -63,6 +64,8 @@ export function MarketplaceFilters({
     if (city !== "all" && lead.city !== city) {
       return false;
     }
+    if (lead.gold) return (leadType === "all" || leadType === "gold") && (availability === "all" || availability === lead.publicStatus);
+    if (leadType === "gold") return false;
 
     if (leadType === "verified" && !lead.ownerVerified) {
       return false;
@@ -183,6 +186,7 @@ export function MarketplaceFilters({
               provinces={provinces}
               cities={cities}
               sharedPurchasesEnabled={sharedPurchasesEnabled}
+              hasGold={hasGold}
               onRegionChange={handleRegion}
               onProvinceChange={handleProvince}
               onCityChange={setCity}
@@ -216,6 +220,7 @@ export function MarketplaceFilters({
             provinces={provinces}
             cities={cities}
             sharedPurchasesEnabled={sharedPurchasesEnabled}
+            hasGold={hasGold}
             onRegionChange={handleRegion}
             onProvinceChange={handleProvince}
             onCityChange={setCity}
@@ -261,6 +266,7 @@ function MarketplaceFilterControls({
   provinces,
   cities,
   sharedPurchasesEnabled,
+  hasGold,
   onRegionChange,
   onProvinceChange,
   onCityChange,
@@ -277,6 +283,7 @@ function MarketplaceFilterControls({
   provinces: string[];
   cities: string[];
   sharedPurchasesEnabled: boolean;
+  hasGold: boolean;
   onRegionChange: (value: string) => void;
   onProvinceChange: (value: string) => void;
   onCityChange: (value: string) => void;
@@ -295,6 +302,7 @@ function MarketplaceFilterControls({
           <option value="all">Tutti i Lead</option>
           <option value="in_target">Lead Standard</option>
           <option value="verified">Lead Premium</option>
+          {hasGold && <option value="gold">Lead GOLD</option>}
         </select>
       </label>
       <label className="filter-control grid gap-1 text-sm font-semibold text-ink">

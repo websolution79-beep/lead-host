@@ -1,6 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { adminApiErrorResponse, requireSuperAdmin } from "@/lib/admin/auth";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchGoldTelegramTemplate, saveGoldTelegramTemplate } from "@/lib/config/telegram-gold-template";
+import { goldMarketplaceEnabled } from "@/lib/domain/gold-marketplace-server";
+import { AdminApiError, adminApiErrorResponse, requireSuperAdmin } from "@/lib/admin/auth";
 import {
   fetchTelegramChannelSettings,
   saveTelegramChannelSettings,
@@ -17,6 +20,7 @@ const patchSchema = z.object({
   enabled: z.boolean(),
   messageTemplate: z.string().trim().min(20).max(3500),
 });
+const goldPatchSchema = z.object({ goldTemplate: z.string().trim().min(20).max(3500) }).strict();
 
 const actionSchema = z.object({
   action: z.enum(["check_connection", "send_test"]),
@@ -65,6 +69,7 @@ export async function GET(request: NextRequest) {
       logsReady: !logsResult.error,
       storageReady,
       variables: telegramTemplateVariables,
+      ...(goldMarketplaceEnabled() ? { goldTemplate: await fetchGoldTelegramTemplate(supabase as unknown as SupabaseClient).catch(() => null) } : {}),
     });
   } catch (error) {
     return adminApiErrorResponse(error);
@@ -74,7 +79,15 @@ export async function GET(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   try {
     const { supabase, profile } = await requireSuperAdmin(request);
-    const settings = patchSchema.parse(await request.json());
+    const body = await request.json();
+    const gold = goldPatchSchema.safeParse(body);
+    if (body && typeof body === "object" && "goldTemplate" in body) {
+      if (!goldMarketplaceEnabled()) throw new AdminApiError(404, "Template GOLD non disponibile.");
+      if (!gold.success) throw new AdminApiError(400, "Il template GOLD deve contenere da 20 a 3500 caratteri.");
+      await saveGoldTelegramTemplate(supabase as unknown as SupabaseClient, profile.id, gold.data.goldTemplate);
+      return NextResponse.json({ ok: true, goldTemplate: gold.data.goldTemplate });
+    }
+    const settings = patchSchema.parse(body);
 
     await saveTelegramChannelSettings({
       supabase,

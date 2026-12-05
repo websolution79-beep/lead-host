@@ -28,19 +28,22 @@ import {
   VerifiedOwnerBadge,
 } from "@/components/verified-owner-badge";
 import { SublettingAvailableBadge } from "@/components/subletting-available-badge";
+import { GOLD_CONTACT_COPY } from "@/lib/domain/gold-leads";
+import { GoldLeadBadge } from "@/components/gold-lead-contact-panel";
 
 type LeadCardProps = {
   lead: MarketplaceLead;
   detailBasePath?: string;
+  detailHref?: string;
   sharedPurchasesEnabled?: boolean;
 };
 
 export function LeadCard({
   lead,
   detailBasePath = "/app/marketplace",
+  detailHref = `${detailBasePath}/${lead.id}`,
   sharedPurchasesEnabled = true,
 }: LeadCardProps) {
-  const detailHref = `${detailBasePath}/${lead.id}`;
   const statusStyle = getStatusStyle(lead.publicStatus);
   const expiresAt = parseLeadDate(lead.expiresAt);
   const sharedAvailable = isSharedAvailable({
@@ -75,7 +78,7 @@ export function LeadCard({
 
   return (
     <article
-      className={`card flex min-h-[360px] min-w-0 max-w-full flex-col overflow-hidden p-4 ${statusStyle.cardBorder}`}
+      className={`card flex min-h-[360px] min-w-0 max-w-full flex-col overflow-hidden p-4 ${lead.gold ? "!border-2 !border-amber-500" : statusStyle.cardBorder}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 max-w-full flex-1">
@@ -83,12 +86,12 @@ export function LeadCard({
             {lead.propertyType}
           </p>
           <div className="flex flex-wrap gap-2">
-            {lead.ownerVerified ? <VerifiedOwnerBadge /> : <StandardLeadBadge />}
+            {lead.gold ? <GoldLeadBadge /> : lead.ownerVerified ? <VerifiedOwnerBadge /> : <StandardLeadBadge />}
             {lead.sublettingAvailable ? <SublettingAvailableBadge /> : null}
           </div>
         </div>
         <span className={statusStyle.badgeClassName}>
-          {formatPublicStatus(lead.publicStatus)}
+          {lead.gold?.status === "assigned" ? "Assegnato" : lead.gold?.status === "withdrawn" ? "Ritirato" : formatPublicStatus(lead.publicStatus)}
         </span>
       </div>
 
@@ -158,6 +161,7 @@ export function LeadCard({
             {lead.promotionName ?? "Promozione Marketplace"}
           </div>
         ) : null}
+        {lead.gold ? <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-bold text-amber-950">{GOLD_CONTACT_COPY}</p> :
         <div className="min-w-0 rounded-lg border border-ink/10 bg-paper p-3 text-sm">
           {sharedPurchasesEnabled ? (
             <div className="flex items-center justify-between gap-3">
@@ -194,7 +198,7 @@ export function LeadCard({
                 : `Esclusiva ${formatCents(exclusivePriceCents)} disponibile`
               : "Esclusiva non disponibile"}
           </p>
-        </div>
+        </div>}
 
         {(lead.detailViewCount ?? 0) >= 2 ? (
           <p className="mt-3 flex items-center gap-2 text-sm font-semibold text-amber-700">

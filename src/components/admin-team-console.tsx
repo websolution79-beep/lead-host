@@ -26,6 +26,7 @@ import { AdminMemberCompensationRules } from "@/components/admin-member-compensa
 import { AdminTeamCompensations } from "@/components/admin-team-compensations";
 
 const VideoHostSetting = dynamic(() => import("@/components/team-video-calendar").then(m => m.VideoHostSetting));
+const AdminGoldContact = dynamic(() => import("@/components/admin-gold-lead").then(m => m.AdminGoldContact));
 
 type AccessLevel = "read" | "write";
 
@@ -111,7 +112,7 @@ const emptyMemberDraft: MemberDraft = {
   password: "",
 };
 
-export function AdminTeamConsole({ showVideoCalls = false, videoPilotMember }: { showVideoCalls?: boolean; videoPilotMember?: string }) {
+export function AdminTeamConsole({ showVideoCalls = false, showGold = false, videoPilotMember }: { showVideoCalls?: boolean; showGold?: boolean; videoPilotMember?: string }) {
   const supabase = useMemo(() => createPublicSupabaseClient(), []);
   const [permissions, setPermissions] = useState<TeamPermission[]>([]);
   const [roles, setRoles] = useState<TeamRole[]>([]);
@@ -627,6 +628,7 @@ export function AdminTeamConsole({ showVideoCalls = false, videoPilotMember }: {
       {editingMember ? (
         <MemberEditModal
           member={editingMember}
+          showGold={showGold}
           showVideoCalls={showVideoCalls || Boolean(videoPilotMember && editingMember.profile?.email.toLowerCase() === videoPilotMember)}
           firstName={editMemberFirstName}
           lastName={editMemberLastName}
@@ -1059,6 +1061,7 @@ function MemberCreationModal({
 function MemberEditModal({
   member,
   showVideoCalls,
+  showGold,
   firstName,
   lastName,
   roleId,
@@ -1086,6 +1089,7 @@ function MemberEditModal({
 }: {
   member: TeamMember;
   showVideoCalls: boolean;
+  showGold: boolean;
   firstName: string;
   lastName: string;
   roleId: string;
@@ -1260,6 +1264,7 @@ function MemberEditModal({
           onDirtyChange={onCompensationRulesDirtyChange}
         />
         {showVideoCalls && <VideoHostSetting key={member.id} memberId={member.id} active={member.status === "active"} />}
+        {showGold && <AdminGoldContact key={`gold-${member.id}`} memberId={member.id} />}
         <a
           className="btn btn-secondary w-full justify-center sm:w-auto"
           href={`/admin/i-miei-guadagni?previewMemberId=${member.id}`}

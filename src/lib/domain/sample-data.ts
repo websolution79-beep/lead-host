@@ -1,7 +1,9 @@
 import type { LeadInternalStatus, LeadPublicStatus } from "./lead-state";
+import type { GoldStatus } from "./gold-leads";
 
 export type MarketplaceLead = {
   id: string;
+  gold?: { ownerRequestId: string; status: GoldStatus };
   title: string;
   ownerVerified: boolean;
   sublettingAvailable: boolean;

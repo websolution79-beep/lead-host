@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { createPublicSupabaseClient } from "@/lib/supabase/client";
 import type { TelegramChannelSettings } from "@/lib/config/telegram-settings";
+import { goldTelegramVariables, renderGoldTelegramTemplate } from "@/lib/config/telegram-gold-template";
 
 type TelegramLog = {
   id: string;
@@ -44,6 +45,7 @@ type TelegramResponse = {
   logsReady: boolean;
   storageReady: boolean;
   variables: string[];
+  goldTemplate?: string | null;
   error?: string;
 };
 
@@ -58,6 +60,8 @@ export function AdminTelegramConsole() {
     channelIdConfigured: false,
   });
   const [variables, setVariables] = useState<string[]>([]);
+  const [goldTemplate, setGoldTemplate] = useState<string | null>(null);
+  const [templateTab, setTemplateTab] = useState<"premium" | "gold">("premium");
   const [logs, setLogs] = useState<TelegramLog[]>([]);
   const [storageReady, setStorageReady] = useState(true);
   const [logsReady, setLogsReady] = useState(true);
@@ -101,6 +105,7 @@ export function AdminTelegramConsole() {
     setSettings(payload.settings);
     setEnvironment(payload.environment);
     setVariables(payload.variables);
+    setGoldTemplate(payload.goldTemplate ?? null);
     setLogs(payload.logs);
     setStorageReady(payload.storageReady);
     setLogsReady(payload.logsReady);
@@ -154,7 +159,7 @@ export function AdminTelegramConsole() {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(settings),
+      body: JSON.stringify(templateTab === "gold" ? { goldTemplate } : settings),
     });
     const payload = (await response.json()) as { error?: string };
 
@@ -164,6 +169,7 @@ export function AdminTelegramConsole() {
       return;
     }
 
+    if (templateTab === "gold") { setSuccess("Template GOLD salvato. Nessun messaggio inviato."); setSaving(false); return; }
     setSuccess(
       settings.enabled
         ? "Invii automatici Telegram attivati."
@@ -347,8 +353,12 @@ export function AdminTelegramConsole() {
             </button>
           </div>
 
+          {goldTemplate !== null && <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Template Telegram">
+            <button type="button" className={`btn ${templateTab === "premium" ? "btn-primary" : "btn-secondary"}`} aria-pressed={templateTab === "premium"} onClick={() => setTemplateTab("premium")}>Template Premium</button>
+            <button type="button" className={`btn ${templateTab === "gold" ? "btn-primary" : "btn-secondary"}`} aria-pressed={templateTab === "gold"} onClick={() => setTemplateTab("gold")}>Template GOLD</button>
+          </div>}
           <div className="mt-5 flex flex-wrap gap-2">
-            {variables.map((variable) => (
+            {(templateTab === "gold" ? goldTelegramVariables : variables).map((variable) => (
               <code
                 key={variable}
                 className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700"
@@ -362,19 +372,26 @@ export function AdminTelegramConsole() {
             Testo del messaggio
             <textarea
               className="min-h-72 rounded-lg border border-ink/12 p-4 font-mono text-sm leading-6 outline-none focus:border-green"
-              value={settings.messageTemplate}
+              value={templateTab === "gold" ? goldTemplate ?? "" : settings.messageTemplate}
               maxLength={3500}
-              onChange={(event) =>
-                setSettings((current) => ({
+              onChange={(event) => {
+                if (templateTab === "gold") setGoldTemplate(event.target.value);
+                else setSettings((current) => ({
                   ...current,
                   messageTemplate: event.target.value,
-                }))
-              }
+                }));
+              }}
             />
           </label>
           <p className="mt-2 text-xs text-muted">
             Il pulsante con link al dettaglio del lead viene aggiunto automaticamente.
           </p>
+          {templateTab === "gold" && <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4">
+            <p className="text-sm font-bold text-amber-950">Anteprima · Solo invio manuale</p>
+            <p className="mt-2 whitespace-pre-wrap break-words text-sm">{renderGoldTelegramTemplate(goldTemplate ?? "", {
+              title: "Appartamento a Milano", location: "Milano", property_type: "Appartamento", reference: "LH-DEMO0001",
+            })}</p>
+          </div>}
         </section>
 
         <section className="card p-5">
@@ -402,7 +419,7 @@ export function AdminTelegramConsole() {
               <RefreshCw size={17} className={testing === "connection" ? "animate-spin" : ""} />
               {testing === "connection" ? "Verifica..." : "Verifica collegamento"}
             </button>
-            <button
+            {templateTab === "premium" && <button
               className="btn btn-primary w-full"
               type="button"
               disabled={Boolean(testing) || !environmentReady}
@@ -410,7 +427,7 @@ export function AdminTelegramConsole() {
             >
               <Send size={17} />
               {testing === "message" ? "Invio..." : "Invia messaggio di prova"}
-            </button>
+            </button>}
           </div>
         </section>
       </div>

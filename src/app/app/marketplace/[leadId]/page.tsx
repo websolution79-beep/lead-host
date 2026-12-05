@@ -34,6 +34,9 @@ import { createServiceSupabaseClient } from "@/lib/supabase/server";
 import { MarketplaceLeadViewTracker } from "@/components/marketplace-lead-view-tracker";
 import { MarketplaceLeadFinancialEstimate } from "@/components/marketplace-lead-financial-estimate";
 import { fetchBookingCallWorkflowConfig, quoteBookingCall } from "@/lib/booking-call/config";
+import { getGoldMarketplaceContact, getGoldMarketplaceLeads } from "@/lib/domain/gold-marketplace-server";
+import { GoldLeadBadge, GoldLeadContactPanel } from "@/components/gold-lead-contact-panel";
+import { AdminGoldOffer } from "@/components/admin-gold-lead";
 
 type LeadDetailPageProps = {
   params: Promise<{
@@ -51,11 +54,13 @@ export default async function LeadDetailPage({
   const { leadId } = await params;
   const { session } = await requireMarketplacePageAccess();
   const supabase = createServiceSupabaseClient();
-  const [lead, { settings }, booking] = await Promise.all([
+  const [standardLead, { settings }, booking, [goldLead]] = await Promise.all([
     getPublishedMarketplaceLeadById(leadId),
     fetchCommercialSettings(supabase),
     fetchBookingCallWorkflowConfig(supabase),
+    getGoldMarketplaceLeads(leadId, adminMarketplaceView && session.isSuperAdmin),
   ]);
+  const lead = goldLead ?? standardLead;
 
   if (!lead) {
     notFound();
@@ -87,6 +92,8 @@ export default async function LeadDetailPage({
     !session?.isSuperAdmin &&
     hasAdminPermission(session?.teamAccess?.permissions ?? {}, "marketplace");
   const sharedPurchasesVisible = settings.sharedPurchasesEnabled;
+  const goldContact = lead.gold && lead.gold.status === "available"
+    ? await getGoldMarketplaceContact(lead.gold.ownerRequestId) : null;
 
   return (
     <AppShell
@@ -109,7 +116,7 @@ export default async function LeadDetailPage({
                 {lead.propertyType} in zona {lead.district}
               </h2>
               <div className="flex flex-wrap gap-2">
-                {lead.ownerVerified ? <VerifiedOwnerBadge /> : <StandardLeadBadge />}
+                {lead.gold ? <GoldLeadBadge /> : lead.ownerVerified ? <VerifiedOwnerBadge /> : <StandardLeadBadge />}
                 {lead.sublettingAvailable ? <SublettingAvailableBadge /> : null}
               </div>
               <p className="mt-3 text-muted">
@@ -137,7 +144,7 @@ export default async function LeadDetailPage({
 
           <section className="mt-8 border-t border-ink/10 pt-6">
             <h3 className="text-lg font-semibold text-ink">
-              Descrizione proprietario
+              {lead.gold ? "Descrizione immobile" : "Descrizione proprietario"}
             </h3>
             <p className="mt-3 max-w-3xl leading-8 text-muted">
               {lead.ownerDescription}
@@ -177,7 +184,10 @@ export default async function LeadDetailPage({
           </section>
         </article>
 
-        <aside className="card h-fit p-5">
+        {lead.gold ? <aside className="card h-fit !border-2 !border-amber-500 p-5">
+          <GoldLeadContactPanel status={lead.gold.status} ownerRequestId={lead.gold.ownerRequestId} whatsappHref={goldContact} />
+          {adminMarketplaceView && session.isSuperAdmin && <AdminGoldOffer ownerRequestId={lead.gold.ownerRequestId} initialTitle={lead.title} />}
+        </aside> : <aside className="card h-fit p-5">
           {lead.financialEstimate ? (
             <MarketplaceLeadFinancialEstimate
               estimate={lead.financialEstimate}
@@ -292,7 +302,7 @@ export default async function LeadDetailPage({
             I contatti vengono sbloccati server-side solo se il wallet ha credito
             sufficiente.
           </p>
-        </aside>
+        </aside>}
       </div>
     </AppShell>
   );

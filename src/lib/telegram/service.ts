@@ -4,6 +4,8 @@ import {
   type TelegramChannelSettings,
 } from "@/lib/config/telegram-settings";
 import { appUrl, getEnv } from "@/lib/env";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { fetchGoldTelegramTemplate, renderGoldTelegramTemplate } from "@/lib/config/telegram-gold-template";
 import { createServiceSupabaseClient } from "@/lib/supabase/server";
 import {
   fetchEffectiveMarketplacePromotion,
@@ -184,6 +186,18 @@ export async function sendManualLeadToTelegram(lead: TelegramLeadSummary) {
   });
 
   return { status: "sent" as const, messageId: result.message_id };
+}
+
+export async function sendManualGoldLeadToTelegram(input: {
+  id: string; title: string; location: string; property_type: string; reference: string;
+}) {
+  const { id, ...values } = input;
+  const template = await fetchGoldTelegramTemplate(createServiceSupabaseClient() as unknown as SupabaseClient);
+  return sendTelegramMessage({
+    text: renderGoldTelegramTemplate(template, values),
+    buttonUrl: buildLeadUrl(id),
+    buttonLabel: "Vedi il Lead GOLD",
+  });
 }
 
 function applyPromotionToTelegramLead(

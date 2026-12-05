@@ -55,6 +55,7 @@ import {
 } from "@/lib/owner-requests/completeness";
 
 const LeadVideoCall = dynamic(() => import("@/components/team-video-calendar").then(m => m.LeadVideoCall));
+const AdminGoldOffer = dynamic(() => import("@/components/admin-gold-lead").then(m => m.AdminGoldOffer));
 
 type AdminLeadsResponse = {
   records: (AdminLeadRecord | AdminLeadListRecord | LeadPipelineRecord)[];
@@ -114,7 +115,7 @@ type PrimeTarget = {
   } | null;
 };
 
-export function AdminLeadsConsole({ showVideoCalls = false }: { showVideoCalls?: boolean }) {
+export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: { showVideoCalls?: boolean; showGold?: boolean }) {
   const session = useAppSession();
   const canManageLeads =
     Boolean(session.isSuperAdmin) ||
@@ -1065,6 +1066,9 @@ export function AdminLeadsConsole({ showVideoCalls = false }: { showVideoCalls?:
             {selectedRecord ? <LeadDetailPanel
               record={selectedRecord}
               showVideoCalls={showVideoCalls}
+              goldControls={showGold && session.isSuperAdmin && !selectedRecord.lead && ["to_verify", "pending", "approved"].includes(selectedRecord.requestStatus)
+                ? <AdminGoldOffer key={selectedRecord.ownerRequestId} ownerRequestId={selectedRecord.ownerRequestId}
+                    initialTitle={buildDefaultTitle(selectedRecord)} onSaved={() => { setSelectedId(null); void loadRecords(); }} /> : null}
               canManage={canManageLeads}
               canManuallyPublishTelegram={canManuallyPublishTelegram}
               canPublishToPrime={canPublishToPrime}
@@ -1163,6 +1167,7 @@ export function AdminLeadsConsole({ showVideoCalls = false }: { showVideoCalls?:
 function LeadDetailPanel({
   record,
   showVideoCalls,
+  goldControls,
   canManage,
   canManuallyPublishTelegram,
   canPublishToPrime,
@@ -1185,6 +1190,7 @@ function LeadDetailPanel({
 }: {
   record: AdminLeadRecord;
   showVideoCalls: boolean;
+  goldControls: React.ReactNode;
   canManage: boolean;
   canManuallyPublishTelegram: boolean;
   canPublishToPrime: boolean;
@@ -1253,6 +1259,7 @@ function LeadDetailPanel({
       </div>
 
       {showVideoCalls && <LeadVideoCall key={record.ownerRequestId} leadId={record.ownerRequestId} />}
+      {goldControls}
       {canManage && record.requestStatus === "to_verify" ? <AdminLeadPipelineMove
         key={`pipeline-move-${record.ownerRequestId}`} currentStageId={record.reviewPipelineStageId} disabled={isBusy}
         onMove={(stageId) => onPipelineMove(record, stageId)} /> : null}

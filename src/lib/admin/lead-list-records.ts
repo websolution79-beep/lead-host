@@ -3,9 +3,11 @@ import type { Database } from "@/lib/supabase/database.types";
 import type { AdminLeadRecord } from "@/lib/admin/lead-records";
 import { fetchPurchasesByLead } from "@/lib/admin/lead-records";
 import { getVisibleSharedSlotsAvailable, parseLeadDate } from "@/lib/domain/lead-state";
+import type { GoldStatus } from "@/lib/domain/gold-leads";
 
 export type AdminLeadListRecord = Pick<AdminLeadRecord, "ownerRequestId" | "createdAt" | "requestStatus" | "ownerVerified"> & {
   summaryOnly: true;
+  gold?: { id: string; title: string; status: GoldStatus };
   duplicateCheck: Pick<AdminLeadRecord["duplicateCheck"], "status">;
   contact: Pick<NonNullable<AdminLeadRecord["contact"]>, "firstName" | "lastName" | "email"> | null;
   property: Pick<NonNullable<AdminLeadRecord["property"]>, "propertyType" | "city" | "province" | "region"> | null;
@@ -13,15 +15,18 @@ export type AdminLeadListRecord = Pick<AdminLeadRecord, "ownerRequestId" | "crea
   purchases: Pick<AdminLeadRecord["purchases"][number], "buyerCompany" | "buyerName" | "status">[];
 };
 
-export async function fetchAdminLeadListRecords(db: SupabaseClient<Database>, ids: string[]): Promise<AdminLeadListRecord[]> {
+export async function fetchAdminLeadListRecords(db: SupabaseClient<Database>, ids: string[], includeGold = false): Promise<AdminLeadListRecord[]> {
   if (!ids.length) return [];
-  const [requests, contacts, properties, leads] = await Promise.all([
+  const [requests, contacts, properties, leads, gold] = await Promise.all([
     db.from("owner_requests").select("id,created_at,status,owner_verified,duplicate_check").in("id", ids),
     db.from("owner_contacts").select("owner_request_id,first_name,last_name,email").in("owner_request_id", ids),
     db.from("properties").select("owner_request_id,property_type,city,province,region").in("owner_request_id", ids),
     db.from("leads").select("id,owner_request_id,title,internal_status,visibility_mode,published_at,expires_at,visible_until,sold_visible_until,exclusive_purchase_id,shared_slots_sold").in("owner_request_id", ids),
+    includeGold ? (db as unknown as SupabaseClient).from("marketplace_gold_offers").select("id,owner_request_id,title,status").in("owner_request_id", ids)
+      .returns<{ id: string; owner_request_id: string; title: string; status: GoldStatus }[]>() : { data: [], error: null },
   ]);
-  for (const result of [requests, contacts, properties, leads]) if (result.error) throw result.error;
+  for (const result of [requests, contacts, properties, leads, gold]) if (result.error) throw result.error;
+  const goldById = new Map(gold.data?.map(({ owner_request_id, ...offer }) => [owner_request_id, offer]));
   const contactsById = new Map(contacts.data?.map((r) => [r.owner_request_id, r]));
   const propertiesById = new Map(properties.data?.map((r) => [r.owner_request_id, r]));
   const leadsById = new Map(leads.data?.map((r) => [r.owner_request_id, r]));
@@ -34,6 +39,7 @@ export async function fetchAdminLeadListRecords(db: SupabaseClient<Database>, id
     const duplicate = r.duplicate_check && typeof r.duplicate_check === "object" && !Array.isArray(r.duplicate_check) ? r.duplicate_check.status : null;
     return [{
       summaryOnly: true as const, ownerRequestId: r.id, createdAt: r.created_at, requestStatus: r.status, ownerVerified: r.owner_verified,
+      gold: goldById.get(id),
       duplicateCheck: { status: typeof duplicate === "string" ? duplicate : "unchecked" },
       contact: c ? { firstName: c.first_name, lastName: c.last_name, email: c.email } : null,
       property: p ? { propertyType: p.property_type, city: p.city, province: p.province, region: p.region } : null,

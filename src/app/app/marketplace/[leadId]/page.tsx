@@ -184,9 +184,16 @@ export default async function LeadDetailPage({
           </section>
         </article>
 
-        {lead.gold ? <aside className="card h-fit !border-2 !border-amber-500 p-5">
-          <GoldLeadContactPanel status={lead.gold.status} ownerRequestId={lead.gold.ownerRequestId} whatsappHref={goldContact} />
-          {adminMarketplaceView && session.isSuperAdmin && <AdminGoldOffer ownerRequestId={lead.gold.ownerRequestId} initialTitle={lead.title} />}
+        {lead.gold ? <aside className="grid h-fit gap-3">
+          <div className="card !border-2 !border-amber-500 p-5">
+            <GoldLeadContactPanel status={lead.gold.status} ownerRequestId={lead.gold.ownerRequestId} whatsappHref={goldContact} />
+          </div>
+          {adminMarketplaceView && session.isSuperAdmin && <details className="card p-3">
+            <summary className="cursor-pointer rounded px-2 py-2 text-sm font-bold text-ink">
+              Gestisci Lead GOLD
+            </summary>
+            <AdminGoldOffer ownerRequestId={lead.gold.ownerRequestId} initialTitle={lead.title} />
+          </details>}
         </aside> : <aside className="card h-fit p-5">
           {lead.financialEstimate ? (
             <MarketplaceLeadFinancialEstimate

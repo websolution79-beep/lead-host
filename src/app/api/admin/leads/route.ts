@@ -7,6 +7,7 @@ import { fetchLeadListPage, leadListFilterSchema } from "@/lib/admin/lead-list-p
 import { fetchAdminLeadListRecords } from "@/lib/admin/lead-list-records";
 import { fetchAdminLeadPipeline } from "@/lib/admin/lead-pipeline-records";
 import { videoCallsEnabled } from "@/lib/video-calls/server";
+import { goldMarketplaceEnabled } from "@/lib/domain/gold-marketplace-server";
 
 type ServiceClient = SupabaseClient<Database>;
 
@@ -22,9 +23,9 @@ export async function GET(request: NextRequest) {
       if (!leadListFilterSchema.safeParse(request.nextUrl.searchParams.get("filter")).success) {
         return NextResponse.json({ error: "Filtro elenco lead non valido." }, { status: 400 });
       }
-      const page = await fetchLeadListPage(supabase, request.nextUrl.searchParams);
+      const page = await fetchLeadListPage(supabase, request.nextUrl.searchParams, goldMarketplaceEnabled());
       if (page) {
-        const records = await fetchAdminLeadListRecords(supabase, page.ownerRequestIds);
+        const records = await fetchAdminLeadListRecords(supabase, page.ownerRequestIds, page.includeGold);
         return NextResponse.json({ records, stats: page.stats, pagination: page.pagination });
       }
     }
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
 }
 
 async function fetchLeadStats(supabase: ServiceClient) {
-  const [requestsResult, leadsResult, purchasesResult] = await Promise.all([
+  const [requestsResult, leadsResult, purchasesResult, goldResult] = await Promise.all([
     supabase.from("owner_requests").select("status,duplicate_check"),
     supabase
       .from("leads")
@@ -54,6 +55,10 @@ async function fetchLeadStats(supabase: ServiceClient) {
       .from("lead_purchases")
       .select("lead_id,status")
       .in("status", ["paid", "contact_unlocked"]),
+    goldMarketplaceEnabled()
+      ? (supabase as unknown as SupabaseClient).from("marketplace_gold_offers")
+        .select("id", { count: "exact", head: true }).eq("status", "available")
+      : { count: 0 },
   ]);
 
   if (requestsResult.error) throw requestsResult.error;
@@ -77,7 +82,7 @@ async function fetchLeadStats(supabase: ServiceClient) {
     newLeads: requests.filter((item) => item.status === "to_verify").length,
     pending: requests.filter((item) => item.status === "pending").length,
     prime: leads.filter((lead) => isActivePrimeLead(lead, now)).length,
-    published: leads.filter((lead) => isVisibleMarketplaceLead(lead, now)).length,
+    published: leads.filter((lead) => isVisibleMarketplaceLead(lead, now)).length + (goldResult.count ?? 0),
     sold: purchasedLeadIds.size,
     expired: leads.filter((lead) => isExpiredLead(lead, now)).length,
     rejected: requests.filter((item) => item.status === "not_publishable").length,

@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -35,6 +36,7 @@ import { AdminBookingCallTask } from "@/components/admin-booking-call-task";
 import { AdminNewLeadsPipeline } from "@/components/admin-new-leads-pipeline";
 import { PaginationControls } from "@/components/pagination-controls";
 import { MarketplacePromotionControl } from "@/components/marketplace-promotion-control";
+import { GoldLeadBadge } from "@/components/gold-lead-contact-panel";
 import { useMarketplacePromotions } from "@/components/use-marketplace-promotions";
 import { useAppSession } from "@/components/app-session-provider";
 import type { AdminLeadRecord } from "@/lib/admin/lead-records";
@@ -120,6 +122,8 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
   const canManageLeads =
     Boolean(session.isSuperAdmin) ||
     hasAdminPermission(session.adminPermissions ?? {}, "leads", "write");
+  const canOpenMarketplace = session.isSuperAdmin ||
+    hasAdminPermission(session.adminPermissions ?? {}, "marketplace");
   const canManuallyPublishTelegram =
     Boolean(session.isSuperAdmin) ||
     hasAdminPermission(
@@ -946,7 +950,9 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
             <div className="p-8 text-center text-muted">Caricamento lead...</div>
           ) : paginatedRecords.length > 0 ? (
             <div className="divide-y divide-slate-200">
-              {paginatedRecords.map((record) => (
+              {paginatedRecords.map((record) => {
+                const gold = "gold" in record ? record.gold : undefined;
+                return (
                 <div
                   key={record.ownerRequestId}
                   className={`admin-leads-row ${
@@ -973,9 +979,9 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="font-semibold text-ink">
-                        {record.lead?.title ?? buildDefaultTitle(record)}
+                        {gold?.title ?? record.lead?.title ?? buildDefaultTitle(record)}
                       </p>
-                      <LeadTypeBadge ownerVerified={record.ownerVerified} />
+                      {gold ? <GoldLeadBadge /> : <LeadTypeBadge ownerVerified={record.ownerVerified} />}
                     </div>
                     <p className="mt-1 truncate text-sm text-muted">
                       {[
@@ -987,9 +993,11 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
                         .join(" - ")}
                     </p>
                   </div>
-                  <StatusBadge record={record} />
+                  {gold ? <span className="w-fit rounded-full bg-amber-50 px-2 py-1 text-xs font-bold text-amber-950">
+                    {gold.status === "available" ? "Marketplace" : gold.status === "assigned" ? "Assegnato" : "Ritirato"}
+                  </span> : <StatusBadge record={record} />}
 
-                  <div className="grid gap-1 text-sm">
+                  {gold ? <span className="text-sm font-semibold text-ink">Trattativa privata</span> : <div className="grid gap-1 text-sm">
                     <span className="font-semibold text-ink">
                       {record.lead ? `${record.lead.sharedSlotsAvailable}/2 slot` : "2/2 slot"}
                     </span>
@@ -998,9 +1006,9 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
                         ? "Esclusiva venduta"
                         : "Esclusiva libera"}
                     </span>
-                  </div>
+                  </div>}
 
-                  {filter === "published" && record.lead ? (
+                  {gold ? <span className="text-sm text-muted">Contatto WhatsApp</span> : filter === "published" && record.lead ? (
                     <MarketplacePromotionControl
                       leadId={record.lead.id} title={record.lead.title ?? buildDefaultTitle(record)}
                       snapshot={promotions.snapshot} promotion={promotionsByLead.get(record.lead.id)}
@@ -1021,16 +1029,23 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
                     </span>
                   </div>}
 
-                  <button
+                  {gold && canOpenMarketplace ? <Link
+                    className="inline-flex items-center justify-end gap-1 text-sm font-bold text-green"
+                    href={`/admin/marketplace/${gold.id}`}
+                  >
+                    Dettaglio
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </Link> : <button
                     className="inline-flex items-center justify-end gap-1 text-sm font-bold text-green"
                     type="button"
                     onClick={() => selectRecord(record)}
                   >
                     Dettaglio
                     <ChevronRight size={16} />
-                  </button>
+                  </button>}
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="p-8 text-center">

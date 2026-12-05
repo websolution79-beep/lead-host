@@ -11,14 +11,23 @@ type RpcClient = { rpc: (name: string, args: Record<string, unknown>) => Promise
   data: unknown; error: { code?: string; message?: string } | null;
 }> };
 
-export async function fetchLeadListPage(client: unknown, params: URLSearchParams) {
+export async function fetchLeadListPage(client: unknown, params: URLSearchParams, includeGold = false) {
   const filter = leadListFilterSchema.parse(params.get("filter"));
   const pagination = readPagination(params);
-  const { data, error } = await (client as RpcClient).rpc("admin_lead_list_page_v1", {
+  const args = {
     p_filter: filter, p_search: params.get("search")?.trim() ?? "",
     p_page: Math.min(pagination.page, 2_147_483_647), p_page_size: pagination.pageSize,
-  });
-  if (error?.code === "PGRST202" || error?.code === "42883") return null;
+  };
+  const rpc = (name: string) => (client as RpcClient).rpc(name, args);
+  const isMissing = (error: { code?: string } | null) => error?.code === "PGRST202" || error?.code === "42883";
+  let version = includeGold ? 2 : 1;
+  let resultPage = await rpc(`admin_lead_list_page_v${version}`);
+  if (version === 2 && isMissing(resultPage.error)) {
+    version = 1;
+    resultPage = await rpc("admin_lead_list_page_v1");
+  }
+  const { data, error } = resultPage;
+  if (isMissing(error)) return null;
   if (error) throw error;
   const result = data as { ownerRequestIds?: unknown; total?: unknown; stats?: Stats } | null;
   if (!result || !Array.isArray(result.ownerRequestIds) ||
@@ -27,6 +36,6 @@ export async function fetchLeadListPage(client: unknown, params: URLSearchParams
       !Number.isSafeInteger(result.total) || Number(result.total) < 0 || !result.stats) {
     throw new Error("Risposta elenco lead non valida.");
   }
-  return { ownerRequestIds: result.ownerRequestIds as string[], stats: result.stats,
+  return { ownerRequestIds: result.ownerRequestIds as string[], stats: result.stats, includeGold: version === 2,
     pagination: buildPagination(pagination.page, pagination.pageSize, Number(result.total)) };
 }

@@ -222,6 +222,19 @@ try {
   const offer = await saveGold();
   assert.equal(offer.status, "available");
   assert.equal((await one("select status from owner_requests where id=$1",[request(34)])).status, "published");
+  await db.exec("alter table leads add column if not exists sold_visible_until timestamptz");
+  await db.exec(await sql("202611010002_admin_lead_list_pagination"));
+  await db.exec(await sql("202612050002_admin_lead_list_gold"));
+  const list = async (version, filter, search = "", page = 1, size = 25) =>
+    (await one(`select admin_lead_list_page_v${version}($1,$2,$3,$4) r`, [filter,search,page,size])).r;
+  const regularMarketplace = await list(1,"published");
+  const marketplace = await list(2,"published");
+  assert.equal(marketplace.total, regularMarketplace.total + 1);
+  assert.deepEqual(marketplace.stats, { ...regularMarketplace.stats, published: regularMarketplace.stats.published + 1 });
+  assert.deepEqual((await list(2,"published","Immobile demo")).ownerRequestIds, [request(34)]);
+  assert.deepEqual((await list(2,"published","",1,1)).ownerRequestIds, [request(34)]);
+  assert.deepEqual((await list(2,"published","",2,1)).ownerRequestIds, regularMarketplace.ownerRequestIds.slice(0,1));
+  assert.deepEqual((await list(2,"sold","Immobile demo")).ownerRequestIds, []);
   const walletBeforeGold = await balance();
   await expectError(db.query("select * from purchase_lead_with_wallet($1,$2,$3,'exclusive',5000,'fixture-terms')", [buyer,pm,offer.id]), "lead_not_found");
   await db.exec("update settings set value='true'::jsonb where key='lead.booking_call_enabled';");
@@ -231,11 +244,16 @@ try {
     [lead(34),request(34),uuid(7,34)]), "gold_not_directly_purchasable");
   await expectError(saveGold("available", qualifier, request(31)), "gold_lead_not_eligible");
   assert.equal((await saveGold("assigned")).status, "assigned");
+  assert.deepEqual((await list(2,"published","Immobile demo")).ownerRequestIds, []);
+  assert.deepEqual((await list(2,"all","Immobile demo")).ownerRequestIds, [request(34)]);
+  assert.equal((await list(2,"published")).total, regularMarketplace.total);
+  checks += 9;
   await makeLead(35);
   assert.equal((await one("select title from leads where id=$1",[lead(35)])).title, "Fixture immobile 35");
   await db.exec("set role authenticated");
   await expectError(db.query("select whatsapp_number from marketplace_gold_contacts"),"permission denied");
   await expectError(db.query("select * from marketplace_gold_offers"),"permission denied");
+  await expectError(list(2,"published"),"permission denied");
   await db.exec("reset role");
   checks += 5;
   for(const f of originalFunctions){assert.equal((await one("select pg_get_functiondef($1) body",[f.oid])).body,f.body);checks++;}

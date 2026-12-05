@@ -8,6 +8,7 @@ import {
   Eye,
   MapPin,
   Ruler,
+  ShieldCheck,
   Star,
   TrendingUp,
   Users,
@@ -123,6 +124,20 @@ export function LeadCard({
           <span>{lead.timing}</span>
         </div>
       </dl>
+
+      {lead.gold && (
+        <section className="mt-5 rounded-lg border border-slate-200 bg-slate-100 p-3.5 text-sm leading-6 text-slate-700" aria-label="Qualifica del proprietario">
+          <p className="flex items-center gap-2 font-bold text-ink">
+            <ShieldCheck size={17} className="shrink-0 text-amber-800" aria-hidden="true" />
+            Proprietario già qualificato
+          </p>
+          <p className="mt-1.5">
+            Il Team di Lead Host ha già contattato il proprietario, che si è dichiarato disponibile a firmare un
+            {" "}<strong className="font-semibold text-ink">contratto di gestione o sublocazione</strong>.
+          </p>
+          <p className="mt-1.5 font-semibold text-ink">Ti seguiremo durante tutto l&apos;iter.</p>
+        </section>
+      )}
 
       {lead.services.length > 0 ? (
         <div className="mt-5">

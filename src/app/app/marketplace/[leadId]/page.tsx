@@ -187,6 +187,16 @@ export default async function LeadDetailPage({
         {lead.gold ? <aside className="grid h-fit gap-3">
           <div className="card !border-2 !border-amber-500 p-5">
             <GoldLeadContactPanel status={lead.gold.status} ownerRequestId={lead.gold.ownerRequestId} whatsappHref={goldContact} />
+            <div className="mt-4 empty:mt-0">
+              <MarketplaceLeadViewTracker
+                key={lead.id}
+                leadId={lead.id}
+                initialViewCount={lead.detailViewCount ?? 0}
+                kind="gold"
+                track={!adminMarketplaceView && lead.gold.status === "available" &&
+                  session.roles.includes("property_manager") && !session.isSuperAdmin && !session.roles.includes("team_member")}
+              />
+            </div>
           </div>
           {adminMarketplaceView && session.isSuperAdmin && <details className="card p-3">
             <summary className="cursor-pointer rounded px-2 py-2 text-sm font-bold text-ink">

@@ -7,16 +7,20 @@ import { createPublicSupabaseClient } from "@/lib/supabase/client";
 export function MarketplaceLeadViewTracker({
   leadId,
   initialViewCount,
+  kind = "standard",
+  track = true,
 }: {
   leadId: string;
   initialViewCount: number;
+  kind?: "standard" | "gold";
+  track?: boolean;
 }) {
   const supabase = useMemo(() => createPublicSupabaseClient(), []);
   const tracked = useRef(false);
   const [viewCount, setViewCount] = useState(initialViewCount);
 
   useEffect(() => {
-    if (tracked.current) return;
+    if (!track || tracked.current) return;
     tracked.current = true;
 
     async function recordView() {
@@ -25,7 +29,7 @@ export function MarketplaceLeadViewTracker({
 
       if (!token) return;
 
-      const response = await fetch(`/api/marketplace/leads/${leadId}/view`, {
+      const response = await fetch(`/api/marketplace/leads/${leadId}/view${kind === "gold" ? "?kind=gold" : ""}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
@@ -40,15 +44,17 @@ export function MarketplaceLeadViewTracker({
       }
     }
 
-    void recordView();
-  }, [leadId, supabase]);
+    void recordView().catch(() => undefined);
+  }, [kind, leadId, supabase, track]);
 
   if (viewCount < 2) return null;
 
   return (
     <p className="flex items-center gap-2 text-sm font-semibold text-amber-700">
       <Eye size={17} aria-hidden="true" />
-      <span>Osservato da {viewCount} Property Manager</span>
+      <span>{kind === "gold"
+        ? `Visualizzato ${viewCount} volte`
+        : `Osservato da ${viewCount} Property Manager`}</span>
     </p>
   );
 }

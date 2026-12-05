@@ -45,6 +45,20 @@ export async function getGoldMarketplaceLeads(id?: string, includeClosed = false
     if (id) query = query.eq("id", id);
     const { data, error } = await query.returns<GoldMarketRow[]>();
     if (error) throw error;
+    if (!data.length) return [];
+    const counts = await db.rpc("get_marketplace_gold_view_counts", {
+      p_offer_ids: data.map(row => row.id),
+    });
+    // Missing or unavailable counts must not hide otherwise available offers.
+    const viewCounts = new Map<string, number>();
+    if (Array.isArray(counts.data)) {
+      for (const row of counts.data) {
+        const count = Number(row?.view_count);
+        if (typeof row?.offer_id === "string" && Number.isSafeInteger(count) && count >= 0) {
+          viewCounts.set(row.offer_id, count);
+        }
+      }
+    }
     return data.map(row => {
       const property = row.properties;
       const open = row.status === "available";
@@ -58,7 +72,7 @@ export async function getGoldMarketplaceLeads(id?: string, includeClosed = false
         bathrooms: property?.bathrooms ?? 0, beds: property?.beds ?? null, areaSqm: property?.approximate_area_sqm ?? 0,
         timing: "Trattativa privata", services: [], publicStatus: open ? "available" : "unavailable",
         internalStatus: open ? "available" : "cancelled", sharedSlotsSold: 0, exclusivePurchaseId: null,
-        publishedAt: row.published_at, expiresAt: row.published_at,
+        publishedAt: row.published_at, expiresAt: row.published_at, detailViewCount: viewCounts.get(row.id) ?? 0,
       };
     });
   } catch {

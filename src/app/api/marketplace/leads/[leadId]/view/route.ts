@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getAuthenticatedProfileContext } from "@/lib/auth/profile-context";
 import { createServiceSupabaseClient } from "@/lib/supabase/server";
 import { getMarketplaceAccess } from "@/lib/marketplace-membership/access";
+import { goldMarketplaceEnabled } from "@/lib/domain/gold-marketplace-server";
 
 type RouteContext = {
   params: Promise<{ leadId: string }>;
@@ -9,8 +10,8 @@ type RouteContext = {
 
 type LeadViewRpcClient = {
   rpc: (
-    fn: "record_marketplace_lead_view",
-    args: { p_lead_id: string },
+    ...call: ["record_marketplace_lead_view", { p_lead_id: string }] |
+      ["record_marketplace_gold_view", { p_offer_id: string; p_profile_id: string }]
   ) => Promise<{
     data: number | null;
     error: { code?: string; message?: string } | null;
@@ -32,7 +33,15 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
   const { leadId } = await params;
 
-  if (context.roles.includes("property_manager") && !context.roles.includes("super_admin") && !context.roles.includes("team_member")) {
+  const isGold = request.nextUrl.searchParams.get("kind") === "gold";
+  const isPm = context.roles.includes("property_manager") && !context.roles.includes("super_admin") && !context.roles.includes("team_member");
+  if (isGold && !goldMarketplaceEnabled()) {
+    return NextResponse.json({ error: "Lead non trovato." }, { status: 404 });
+  }
+  if (isGold && !isPm) {
+    return NextResponse.json({ error: "Visualizzazione non registrata." }, { status: 403 });
+  }
+  if (isPm) {
     try {
       if (await getMarketplaceAccess(createServiceSupabaseClient(), context.profile.id) === "required") {
         return NextResponse.json({ error: "Abbonamento Marketplace richiesto." }, { status: 403 });
@@ -47,9 +56,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
   }
 
   const supabase = createServiceSupabaseClient() as unknown as LeadViewRpcClient;
-  const { data, error } = await supabase.rpc("record_marketplace_lead_view", {
-    p_lead_id: leadId,
-  });
+  const { data, error } = isGold
+    ? await supabase.rpc("record_marketplace_gold_view", { p_offer_id: leadId, p_profile_id: context.profile.id })
+    : await supabase.rpc("record_marketplace_lead_view", { p_lead_id: leadId });
 
   if (error) {
     if (
@@ -65,6 +74,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
 
     if (error.message?.includes("marketplace_lead_not_found")) {
       return NextResponse.json({ error: "Lead non trovato." }, { status: 404 });
+    }
+    if (error.message?.includes("gold_view_not_allowed")) {
+      return NextResponse.json({ error: "Visualizzazione non registrata." }, { status: 403 });
     }
 
     console.error("Marketplace lead view tracking failed:", error);

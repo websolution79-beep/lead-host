@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchLeadListPage, leadListFilterSchema } from "@/lib/admin/lead-list-page";
 import { fetchAdminLeadListRecords } from "@/lib/admin/lead-list-records";
 import { fetchAdminLeadPipeline } from "@/lib/admin/lead-pipeline-records";
+import { videoCallsEnabled } from "@/lib/video-calls/server";
 
 type ServiceClient = SupabaseClient<Database>;
 
@@ -13,7 +14,7 @@ export async function GET(request: NextRequest) {
   try {
     const { supabase } = await requireSuperAdmin(request);
     if (request.nextUrl.searchParams.get("view") === "pipeline") {
-      const [pipeline, stats] = await Promise.all([fetchAdminLeadPipeline(supabase), fetchLeadStats(supabase)]);
+      const [pipeline, stats] = await Promise.all([fetchAdminLeadPipeline(supabase, videoCallsEnabled()), fetchLeadStats(supabase)]);
       return NextResponse.json({ ...pipeline, stats }, { headers: { "Cache-Control": "no-store" } });
     }
     // Opt-in path: existing pipeline consumers retain the original response.

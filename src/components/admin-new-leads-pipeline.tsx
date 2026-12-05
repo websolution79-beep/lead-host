@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Clock3, Columns3, GripVertical, Home, Pencil, Phone, Plus, RefreshCw, Trash2, UserRound, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock3, Columns3, GripVertical, Home, Pencil, Phone, Plus, RefreshCw, Trash2, UserRound, Video, X } from "lucide-react";
 import { createPublicSupabaseClient } from "@/lib/supabase/client";
 import { getLeadAccessToken } from "@/lib/auth/lead-access-token";
 import { useAppSession } from "@/components/app-session-provider";
@@ -9,6 +9,7 @@ import type { LeadPipelineRecord, LeadPipelineStage as PipelineStage } from "@/l
 import { LeadAssignmentControl } from "@/components/lead-assignment-control";
 import { useLeadAssignments } from "@/components/use-lead-assignments";
 import { compareLeadActivity, describeLeadActivity } from "@/lib/lead-operational-activity";
+import { confirmedVideoBookingStyle, isVideoCallStage } from "@/lib/video-calls/presentation";
 
 type PipelineResponse = { stages?: PipelineStage[]; error?: string };
 type StageDraft = { id?: string; name: string; color: string };
@@ -17,6 +18,7 @@ const stageColors = ["#2563EB", "#7C3AED", "#0F766E", "#B45309", "#C2410C", "#04
 // Existing Lead Host intake column: its editable name and position are not identifiers.
 const intakeStageId = "a2fdcf08-b16a-45cb-a68e-325596ebc1f1";
 const activityDateFormat = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const bookingDateFormat = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 export function AdminNewLeadsPipeline({ records, snapshotStages, loading, refreshing, updatedAt, refreshError, canManage, onOpenDetail, onChanged, onBusyChange, onMoveCommitted }: {
   records: LeadPipelineRecord[];
@@ -172,7 +174,7 @@ export function AdminNewLeadsPipeline({ records, snapshotStages, loading, refres
                 </div> : null}
               </div>
               <div className="grid min-h-24 gap-3">
-                {stageRecords.map((record) => <NewLeadCard key={record.ownerRequestId} record={record} now={now} draggable={canManage} dragging={draggingId === record.ownerRequestId} onDragStart={(event) => { event.dataTransfer.setData("text/leadhost-owner-request", record.ownerRequestId); event.dataTransfer.effectAllowed = "move"; setDraggingId(record.ownerRequestId); }} onDragEnd={() => setDraggingId(null)} onOpen={() => onOpenDetail(record)}>
+                {stageRecords.map((record) => <NewLeadCard key={record.ownerRequestId} record={record} now={now} videoBookingStartsAt={isVideoCallStage(stage.name) ? record.videoBookingStartsAt : undefined} draggable={canManage} dragging={draggingId === record.ownerRequestId} onDragStart={(event) => { event.dataTransfer.setData("text/leadhost-owner-request", record.ownerRequestId); event.dataTransfer.effectAllowed = "move"; setDraggingId(record.ownerRequestId); }} onDragEnd={() => setDraggingId(null)} onOpen={() => onOpenDetail(record)}>
                   {stage.id !== intakeStageId ? <LeadAssignmentControl ownerRequestId={record.ownerRequestId} title={record.lead?.title ?? defaultTitle(record)}
                     snapshot={assignments.snapshot} assignment={assignmentsByRequest.get(record.ownerRequestId)}
                     disabled={!canManage || !assignments.fresh || Boolean(assignments.savingId)}
@@ -195,7 +197,7 @@ export function AdminNewLeadsPipeline({ records, snapshotStages, loading, refres
   );
 }
 
-function NewLeadCard({ record, now, draggable, dragging, onDragStart, onDragEnd, onOpen, children }: { record: LeadPipelineRecord; now: number; draggable: boolean; dragging: boolean; onDragStart: (event: DragEvent<HTMLElement>) => void; onDragEnd: () => void; onOpen: () => void; children: ReactNode }) {
+function NewLeadCard({ record, now, videoBookingStartsAt, draggable, dragging, onDragStart, onDragEnd, onOpen, children }: { record: LeadPipelineRecord; now: number; videoBookingStartsAt?: string; draggable: boolean; dragging: boolean; onDragStart: (event: DragEvent<HTMLElement>) => void; onDragEnd: () => void; onOpen: () => void; children: ReactNode }) {
   const internalNotes = record.qualificationNotes?.trim();
   return <article data-lead-request-id={record.ownerRequestId} className={`group w-full rounded-lg border border-slate-200 bg-white text-left shadow-sm transition hover:border-green/40 hover:shadow-md ${dragging ? "opacity-40" : ""}`}>
     <button className={`w-full p-4 text-left ${draggable ? "cursor-grab active:cursor-grabbing" : ""}`} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} type="button" onClick={onOpen}>
@@ -207,6 +209,10 @@ function NewLeadCard({ record, now, draggable, dragging, onDragStart, onDragEnd,
           <FirstWorkedBadge record={record} />
         </div>
         <div>
+          {videoBookingStartsAt && Number.isFinite(Date.parse(videoBookingStartsAt)) ? <div className="mb-2 flex flex-col items-end gap-1">
+            <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold ${confirmedVideoBookingStyle}`}><Video size={13} aria-hidden="true" />Prenotata</span>
+            <time className="text-right text-xs font-semibold text-slate-600" dateTime={videoBookingStartsAt}>{bookingDateFormat.format(new Date(videoBookingStartsAt))}</time>
+          </div> : null}
           <p className="mt-1 break-words text-sm font-bold leading-5 text-green">{record.lead?.title ?? defaultTitle(record)}</p>
         </div>
         <div>

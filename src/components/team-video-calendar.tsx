@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DateTime } from "luxon";
 import { CalendarDays, ChevronLeft, ChevronRight, Copy, RefreshCw, Video } from "lucide-react";
 import { TEAM_TIME_ZONE } from "@/lib/team-calendar";
+import { confirmedVideoBookingStyle } from "@/lib/video-calls/presentation";
 import { createPublicSupabaseClient } from "@/lib/supabase/client";
 
 const today = () => DateTime.now().setZone(TEAM_TIME_ZONE).setLocale("it");
@@ -11,7 +12,7 @@ const format = (s: string) => DateTime.fromISO(s, { zone: TEAM_TIME_ZONE }).setL
 const button = "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-ink hover:border-emerald-500 disabled:opacity-50";
 const availableStyle = "border border-emerald-300 bg-emerald-50 text-emerald-950 hover:bg-emerald-100";
 const bookingStyle = (confirmed: boolean) => confirmed
-  ? "bg-blue-800 text-white"
+  ? confirmedVideoBookingStyle
   : "bg-amber-100 text-amber-950";
 const bookingLabel = (confirmed: boolean) => confirmed ? "Prenotata" : "Da confermare";
 type Person = { id: string; name: string; active: boolean; enabled: boolean; connected: boolean };

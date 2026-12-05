@@ -13,6 +13,7 @@ function fixture(count: number, failTable?: string) {
     team_members: [{ profile_id: "worker", badge_color: "#047857" }],
     admin_lead_pipeline_stages: [{ id: "stage1", name: "Nuovi Lead", color: "#2563EB", position: 0 }, { id: "stage2", name: "Non risponde", color: "#047857", position: 1 }],
     owner_request_operational_activity: [{ owner_request_id: "r0", last_activity_at: "2026-01-02", kind: "note_updated", source: "tracked" }],
+    team_video_calls: [],
   };
   const calls: { table: string; fields?: string; ids?: string[]; status?: string }[] = [];
   const client = { from(table: string) {
@@ -25,11 +26,12 @@ function fixture(count: number, failTable?: string) {
       in: (key: string, ids: string[]) => { call.ids = ids; data = data.filter(r => ids.includes(r[key] as string)); return query; },
       order: () => query,
       range: (from: number, to: number) => { data = data.slice(from, to + 1); return query; },
+      returns: () => query,
       then: (resolve: (result: unknown) => unknown) => Promise.resolve({ data, error: failTable === table ? { code: "XX000", message: "Fixture failure" } : null }).then(resolve),
     };
     return query;
   } };
-  return { client: client as unknown as Parameters<typeof fetchAdminLeadPipeline>[0], calls };
+  return { client: client as unknown as Parameters<typeof fetchAdminLeadPipeline>[0], calls, rows };
 }
 
 test("all operational leads, across SQL row pages and join batches, retain card data", async () => {
@@ -67,4 +69,31 @@ test("unavailable operational activity keeps its unavailable state, not a false 
   const { client } = fixture(1, "owner_request_operational_activity");
   const result = await fetchAdminLeadPipeline(client);
   assert.equal(result.records[0].operationalActivity, undefined);
+});
+
+test("adds confirmed bookings only for Videochiamata, without exposing calendar or guest details", async () => {
+  const { client, calls, rows } = fixture(8);
+  rows.admin_lead_pipeline_stages[1].name = "VIDEOCHIAMATA";
+  rows.team_video_calls = [
+    { owner_request_id: "r1", status: "confirmed", starts_at: "2026-12-01T10:00:00Z" },
+    { owner_request_id: "r2", status: "confirmed", starts_at: "2026-12-07T10:00:00Z" },
+    { owner_request_id: "r3", status: "creating", starts_at: "2026-12-07T10:00:00Z" },
+    { owner_request_id: "r5", status: "cancelled", starts_at: "2026-12-07T10:00:00Z" },
+    { owner_request_id: "r1", status: "confirmed", starts_at: "2026-12-08T10:00:00Z", meet_url: "not-shared" },
+    { owner_request_id: "r1", status: "confirmed", starts_at: "2026-12-09T10:00:00Z" },
+  ];
+  const { records } = await fetchAdminLeadPipeline(client, true, Date.parse("2026-12-05"));
+  const withBadge = records.filter(record => record.videoBookingStartsAt);
+  assert.deepEqual(withBadge.map(record => [record.ownerRequestId, record.videoBookingStartsAt]), [["r1", "2026-12-08T10:00:00Z"]]);
+  assert.deepEqual(calls.filter(call => call.table === "team_video_calls"), [{
+    table: "team_video_calls", fields: "owner_request_id,starts_at", status: "confirmed", ids: ["r1", "r3", "r5", "r7"],
+  }]);
+});
+
+test("leaves the pipeline usable if the optional bookings query fails", async () => {
+  const { client, rows } = fixture(4, "team_video_calls");
+  rows.admin_lead_pipeline_stages[1].name = "Videochiamata";
+  const { records } = await fetchAdminLeadPipeline(client, true);
+  assert.equal(records.length, 4);
+  assert.ok(records.every(record => record.videoBookingStartsAt === undefined));
 });

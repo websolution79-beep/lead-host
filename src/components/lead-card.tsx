@@ -218,9 +218,7 @@ export function LeadCard({
         {(lead.detailViewCount ?? 0) >= 2 ? (
           <p className="mt-3 flex items-center gap-2 text-sm font-semibold text-amber-700">
             <Eye size={17} aria-hidden="true" />
-            <span>{lead.gold
-              ? `Visualizzato ${lead.detailViewCount} volte`
-              : `Osservato da ${lead.detailViewCount} Property Manager`}</span>
+            <span>Osservato da {lead.detailViewCount} Property Manager</span>
           </p>
         ) : null}
 

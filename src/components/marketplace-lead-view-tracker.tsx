@@ -8,19 +8,17 @@ export function MarketplaceLeadViewTracker({
   leadId,
   initialViewCount,
   kind = "standard",
-  track = true,
 }: {
   leadId: string;
   initialViewCount: number;
   kind?: "standard" | "gold";
-  track?: boolean;
 }) {
   const supabase = useMemo(() => createPublicSupabaseClient(), []);
   const tracked = useRef(false);
   const [viewCount, setViewCount] = useState(initialViewCount);
 
   useEffect(() => {
-    if (!track || tracked.current) return;
+    if (tracked.current) return;
     tracked.current = true;
 
     async function recordView() {
@@ -45,16 +43,14 @@ export function MarketplaceLeadViewTracker({
     }
 
     void recordView().catch(() => undefined);
-  }, [kind, leadId, supabase, track]);
+  }, [kind, leadId, supabase]);
 
   if (viewCount < 2) return null;
 
   return (
     <p className="flex items-center gap-2 text-sm font-semibold text-amber-700">
       <Eye size={17} aria-hidden="true" />
-      <span>{kind === "gold"
-        ? `Visualizzato ${viewCount} volte`
-        : `Osservato da ${viewCount} Property Manager`}</span>
+      <span>Osservato da {viewCount} Property Manager</span>
     </p>
   );
 }

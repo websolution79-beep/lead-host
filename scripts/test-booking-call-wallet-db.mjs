@@ -254,6 +254,13 @@ try {
   const [viewCountRow] = await goldViewCounts([offer.id,lead(31)]);
   assert.equal(viewCountRow.offer_id, offer.id);
   assert.equal(Number(viewCountRow.view_count), 4);
+  await db.exec(await sql("202612050004_marketplace_gold_view_parity"));
+  const recordGoldOpening = async (offerId = offer.id) =>
+    Number((await one("select record_marketplace_gold_view_v2($1) n",[offerId])).n);
+  assert.equal(Number((await goldViewCounts([offer.id]))[0].view_count), 4);
+  assert.equal(await recordGoldOpening(), 5);
+  assert.equal(await recordGoldOpening(), 6);
+  await expectError(recordGoldOpening(lead(31)), "marketplace_lead_not_found");
   checks += 8;
   const walletBeforeGold = await balance();
   await expectError(db.query("select * from purchase_lead_with_wallet($1,$2,$3,'exclusive',5000,'fixture-terms')", [buyer,pm,offer.id]), "lead_not_found");
@@ -265,6 +272,8 @@ try {
   await expectError(saveGold("available", qualifier, request(31)), "gold_lead_not_eligible");
   assert.equal((await saveGold("assigned")).status, "assigned");
   await expectError(recordGoldView(buyer), "marketplace_lead_not_found");
+  assert.equal(await recordGoldOpening(), 7);
+  checks += 4;
   assert.deepEqual((await list(2,"published","Immobile demo")).ownerRequestIds, []);
   assert.deepEqual((await list(2,"all","Immobile demo")).ownerRequestIds, [request(34)]);
   assert.equal((await list(2,"published")).total, regularMarketplace.total);
@@ -276,6 +285,7 @@ try {
   await expectError(db.query("select * from marketplace_gold_offers"),"permission denied");
   await expectError(list(2,"published"),"permission denied");
   await expectError(recordGoldView(buyer),"permission denied");
+  await expectError(recordGoldOpening(),"permission denied");
   await expectError(goldViewCounts([offer.id]),"permission denied");
   await expectError(db.query("select view_count from marketplace_gold_views"),"permission denied");
   await db.exec("reset role");

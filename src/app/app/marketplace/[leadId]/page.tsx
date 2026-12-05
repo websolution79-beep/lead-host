@@ -193,8 +193,6 @@ export default async function LeadDetailPage({
                 leadId={lead.id}
                 initialViewCount={lead.detailViewCount ?? 0}
                 kind="gold"
-                track={!adminMarketplaceView && lead.gold.status === "available" &&
-                  session.roles.includes("property_manager") && !session.isSuperAdmin && !session.roles.includes("team_member")}
               />
             </div>
           </div>

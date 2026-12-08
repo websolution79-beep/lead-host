@@ -122,8 +122,6 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
   const canManageLeads =
     Boolean(session.isSuperAdmin) ||
     hasAdminPermission(session.adminPermissions ?? {}, "leads", "write");
-  const canOpenMarketplace = session.isSuperAdmin ||
-    hasAdminPermission(session.adminPermissions ?? {}, "marketplace");
   const canManuallyPublishTelegram =
     Boolean(session.isSuperAdmin) ||
     hasAdminPermission(
@@ -167,6 +165,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
     rejected: 0,
   });
   const [selectedId, setSelectedIdState] = useState<string | null>(null);
+  const [selectedGold, setSelectedGold] = useState<AdminLeadListRecord["gold"]>();
   const setSelectedId = useCallback((id: string | null) => {
     detailLoadId.current++;
     detailAbort.current?.abort();
@@ -544,12 +543,16 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
   }
 
   function selectRecord(record: AdminLeadRecord | AdminLeadListRecord | LeadPipelineRecord) {
+    const gold = "gold" in record ? record.gold : undefined;
+    setSelectedGold(gold);
     setSelectedId(record.ownerRequestId);
     setActionReason("");
-    if (canPublishToPrime && !primeTargetsLoaded) {
+    if (!gold && canPublishToPrime && !primeTargetsLoaded) {
       void loadPrimeTargets();
     }
-    if (record.lead?.publishedAt) {
+    if (gold) {
+      void recordPublishedLeadView(gold.id, "gold");
+    } else if (record.lead?.publishedAt) {
       void recordPublishedLeadView(record.lead.id);
     }
     if ("summaryOnly" in record) {
@@ -575,12 +578,12 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
     }));
   }
 
-  async function recordPublishedLeadView(leadId: string) {
+  async function recordPublishedLeadView(leadId: string, kind: "standard" | "gold" = "standard") {
     const token = await getAccessToken();
 
     if (!token) return;
 
-    await fetch(`/api/marketplace/leads/${leadId}/view`, {
+    await fetch(`/api/marketplace/leads/${leadId}/view${kind === "gold" ? "?kind=gold" : ""}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
@@ -1029,20 +1032,14 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
                     </span>
                   </div>}
 
-                  {gold && canOpenMarketplace ? <Link
-                    className="inline-flex items-center justify-end gap-1 text-sm font-bold text-green"
-                    href={`/admin/marketplace/${gold.id}`}
-                  >
-                    Dettaglio
-                    <ChevronRight size={16} aria-hidden="true" />
-                  </Link> : <button
+                  <button
                     className="inline-flex items-center justify-end gap-1 text-sm font-bold text-green"
                     type="button"
                     onClick={() => selectRecord(record)}
                   >
                     Dettaglio
                     <ChevronRight size={16} />
-                  </button>}
+                  </button>
                 </div>
                 );
               })}
@@ -1081,9 +1078,22 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
             {selectedRecord ? <LeadDetailPanel
               record={selectedRecord}
               showVideoCalls={showVideoCalls}
-              goldControls={showGold && session.isSuperAdmin && !selectedRecord.lead && ["to_verify", "pending", "approved"].includes(selectedRecord.requestStatus)
-                ? <AdminGoldOffer key={selectedRecord.ownerRequestId} ownerRequestId={selectedRecord.ownerRequestId}
-                    initialTitle={buildDefaultTitle(selectedRecord)} onSaved={() => { setSelectedId(null); void loadRecords(); }} /> : null}
+              gold={selectedGold}
+              goldControls={showGold && session.isSuperAdmin && !selectedRecord.lead ? (
+                selectedGold ? <details key={selectedGold.id} className="mt-4 rounded-lg border border-amber-200 p-3">
+                  <summary className="cursor-pointer rounded px-2 py-2 text-sm font-bold text-ink">
+                    Gestisci Lead GOLD
+                  </summary>
+                  <AdminGoldOffer ownerRequestId={selectedRecord.ownerRequestId} initialTitle={selectedGold.title}
+                    onSaved={() => { setSelectedId(null); void loadRecords(); }} />
+                  <Link className="mt-3 inline-flex text-sm font-bold text-green" href={`/admin/marketplace/${selectedGold.id}`}>
+                    Apri annuncio
+                  </Link>
+                </details> : ["to_verify", "pending", "approved"].includes(selectedRecord.requestStatus)
+                  ? <AdminGoldOffer key={selectedRecord.ownerRequestId} ownerRequestId={selectedRecord.ownerRequestId}
+                      initialTitle={buildDefaultTitle(selectedRecord)} onSaved={() => { setSelectedId(null); void loadRecords(); }} />
+                  : null
+              ) : null}
               canManage={canManageLeads}
               canManuallyPublishTelegram={canManuallyPublishTelegram}
               canPublishToPrime={canPublishToPrime}
@@ -1120,6 +1130,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
       {editingRecord ? (
         <AdminLeadEditorModal
           record={editingRecord}
+          isGold={selectedId === editingRecord.ownerRequestId && Boolean(selectedGold)}
           approvalDraft={getApprovalDraft(editingRecord)}
           onApprovalDraftChange={(update) =>
             updateApprovalDraft(editingRecord, update)
@@ -1183,6 +1194,7 @@ function LeadDetailPanel({
   record,
   showVideoCalls,
   goldControls,
+  gold,
   canManage,
   canManuallyPublishTelegram,
   canPublishToPrime,
@@ -1206,6 +1218,7 @@ function LeadDetailPanel({
   record: AdminLeadRecord;
   showVideoCalls: boolean;
   goldControls: React.ReactNode;
+  gold?: AdminLeadListRecord["gold"];
   canManage: boolean;
   canManuallyPublishTelegram: boolean;
   canPublishToPrime: boolean;
@@ -1245,11 +1258,11 @@ function LeadDetailPanel({
         <div>
           <p className="section-kicker">Dettaglio</p>
           <h2 className="mt-2 text-2xl font-semibold text-ink">
-            {record.lead?.title ?? buildDefaultTitle(record)}
+            {gold?.title ?? record.lead?.title ?? buildDefaultTitle(record)}
           </h2>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge record={record} />
+          {gold ? <GoldLeadBadge /> : <StatusBadge record={record} />}
           <FirstWorkedBadge record={record} />
           {canEdit ? (
             <button
@@ -1395,7 +1408,7 @@ function LeadDetailPanel({
         </p>
       </section>
 
-      <section className="mt-5 border-t border-slate-200 pt-5">
+      {!gold && <section className="mt-5 border-t border-slate-200 pt-5">
         <p className="text-sm font-bold text-ink">Disponibilita marketplace</p>
         <div className="mt-3 grid grid-cols-2 gap-3">
           <div className="rounded-lg border border-slate-200 bg-paper p-3">
@@ -1415,7 +1428,7 @@ function LeadDetailPanel({
             </p>
           </div>
         </div>
-      </section>
+      </section>}
 
       {canApprove ? (
         <section className="mt-5 border-t border-slate-200 pt-5">
@@ -1508,7 +1521,7 @@ function LeadDetailPanel({
         </section>
       ) : null}
 
-      <section className="mt-5 border-t border-slate-200 pt-5">
+      {!gold && <section className="mt-5 border-t border-slate-200 pt-5">
         <p className="text-sm font-bold text-ink">Acquisti</p>
         {record.purchases.length > 0 ? (
           <div className="mt-3 grid gap-2">
@@ -1531,7 +1544,7 @@ function LeadDetailPanel({
         ) : (
           <p className="mt-2 text-sm text-muted">Nessun acquisto registrato.</p>
         )}
-      </section>
+      </section>}
 
       {record.lead && record.purchases.length > 0 ? <AdminBookingCallTask key={record.lead.id} leadId={record.lead.id} embedded /> : null}
 

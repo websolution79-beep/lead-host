@@ -26,6 +26,7 @@ import { useAppSession } from "@/components/app-session-provider";
 
 type AdminLeadEditorModalProps = {
   record: AdminLeadRecord;
+  isGold?: boolean;
   approvalDraft?: {
     sharedPriceCents: number;
     exclusivePriceCents: number;
@@ -73,6 +74,7 @@ type LeadEditDraft = {
 
 export function AdminLeadEditorModal({
   record,
+  isGold = false,
   approvalDraft,
   onApprovalDraftChange,
   onClose,
@@ -186,7 +188,7 @@ export function AdminLeadEditorModal({
     const sharedPriceCents = parseEuroCents(draft.sharedPrice);
     const exclusivePriceCents = parseEuroCents(draft.exclusivePrice);
 
-    if (sharedPriceCents < 100 || exclusivePriceCents < 100) {
+    if (!isGold && (sharedPriceCents < 100 || exclusivePriceCents < 100)) {
       setError("I prezzi del lead devono essere di almeno 1,00 €.");
       return;
     }
@@ -246,17 +248,13 @@ export function AdminLeadEditorModal({
           marketing: draft.marketingConsent,
         },
         qualificationNotes: draft.qualificationNotes,
-        marketplace: {
-          ownerVerified: draft.ownerVerified,
-          sublettingAvailable: draft.sublettingAvailable,
-          ...(record.lead
-            ? {
-                title: draft.leadTitle,
-                sharedPriceCents,
-                exclusivePriceCents,
-              }
-            : {}),
-        },
+        ...(!isGold ? {
+          marketplace: {
+            ownerVerified: draft.ownerVerified,
+            sublettingAvailable: draft.sublettingAvailable,
+            ...(record.lead ? { title: draft.leadTitle, sharedPriceCents, exclusivePriceCents } : {}),
+          },
+        } : {}),
       }),
     });
     const payload = (await response.json()) as {
@@ -278,7 +276,7 @@ export function AdminLeadEditorModal({
     saved = true;
     if (payload.activityWarning) window.alert(payload.activityWarning);
 
-    if (!record.lead) {
+    if (!isGold && !record.lead) {
       onApprovalDraftChange?.({
         sharedPriceCents,
         exclusivePriceCents,
@@ -442,7 +440,7 @@ export function AdminLeadEditorModal({
               </label>
             </EditorSection>
 
-            <EditorSection icon={BadgeEuro} title="Impostazioni Marketplace">
+            {!isGold && <EditorSection icon={BadgeEuro} title="Impostazioni Marketplace">
               {record.sublettingFeatureAvailable ? (
                 <label className="mb-4 flex items-start gap-3 rounded-lg border border-violet-200 bg-violet-50 p-4">
                   <input
@@ -530,7 +528,7 @@ export function AdminLeadEditorModal({
                     </div>
                   </div>
               </div>
-            </EditorSection>
+            </EditorSection>}
 
             <EditorSection icon={FileCheck2} title="Consensi e note interne">
               <div className="grid gap-3">

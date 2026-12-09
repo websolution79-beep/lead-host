@@ -936,7 +936,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
             onMoveCommitted={commitPipelineMove}
           />
         ) : (
-        <div className="card overflow-hidden">
+        <div className={`card overflow-hidden${filter === "published" ? " admin-leads-marketplace" : ""}`}>
           {filter === "published" && promotions.readError ? <div className="flex flex-wrap items-center gap-3 border-b border-red-200 p-4 text-sm text-red-700" role="alert">
             <span>{promotions.readError}</span>
             <button type="button" className="min-h-11 font-semibold underline" onClick={promotions.refresh}>Riprova promozioni</button>

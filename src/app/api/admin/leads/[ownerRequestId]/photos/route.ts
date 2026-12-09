@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
-import sharp from "sharp";
 import { z } from "zod";
 import { adminApiErrorResponse, AdminApiError, requireAdminPermission } from "@/lib/admin/auth";
 import { writeAdminAuditLog } from "@/lib/admin/audit";
@@ -95,6 +94,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     if (bytes.length > MAX_LEAD_PHOTO_BYTES) throw new AdminApiError(413, "La foto non può superare 2 MB.");
 
     let full: Buffer, thumbnail: Buffer;
+    const { default: sharp } = await import("sharp");
     try {
       const image = sharp(bytes, { limitInputPixels: LEAD_PHOTO_LONG_EDGE ** 2, failOn: "error" });
       const meta = await image.metadata();

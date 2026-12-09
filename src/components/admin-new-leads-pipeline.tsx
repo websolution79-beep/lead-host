@@ -173,7 +173,7 @@ export function AdminNewLeadsPipeline({ records, snapshotStages, loading, refres
                   <IconButton label={`Modifica ${stage.name}`} disabled={saving} onClick={() => setStageEditor({ id: stage.id, name: stage.name, color: stage.color })}><Pencil size={15} /></IconButton>
                 </div> : null}
               </div>
-              <div className="grid min-h-24 gap-3">
+              <div className="grid min-h-24 grid-cols-1 gap-3">
                 {stageRecords.map((record) => <NewLeadCard key={record.ownerRequestId} record={record} now={now} videoBookingStartsAt={isVideoCallStage(stage.name) ? record.videoBookingStartsAt : undefined} draggable={canManage} dragging={draggingId === record.ownerRequestId} onDragStart={(event) => { event.dataTransfer.setData("text/leadhost-owner-request", record.ownerRequestId); event.dataTransfer.effectAllowed = "move"; setDraggingId(record.ownerRequestId); }} onDragEnd={() => setDraggingId(null)} onOpen={() => onOpenDetail(record)}>
                   {stage.id !== intakeStageId ? <LeadAssignmentControl ownerRequestId={record.ownerRequestId} title={record.lead?.title ?? defaultTitle(record)}
                     snapshot={assignments.snapshot} assignment={assignmentsByRequest.get(record.ownerRequestId)}
@@ -203,7 +203,7 @@ function NewLeadCard({ record, now, videoBookingStartsAt, draggable, dragging, o
     <button className={`w-full p-4 text-left ${draggable ? "cursor-grab active:cursor-grabbing" : ""}`} draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} type="button" onClick={onOpen}>
     <div className="flex items-start gap-2">
       {draggable ? <span title="Trascina il lead" className="mt-0.5 shrink-0 text-slate-400 group-hover:text-green"><GripVertical size={17} /></span> : null}
-      <div className="min-w-0 flex-1 space-y-4">
+      <div className="min-w-0 flex-1 space-y-4 [overflow-wrap:anywhere]">
         <div className="flex items-start justify-between gap-2">
           <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-muted"><Home size={12} />Immobile</p>
           <FirstWorkedBadge record={record} />

@@ -39,7 +39,7 @@ export function LeadAssignmentControl({ ownerRequestId, title, snapshot, assignm
       {ownCandidates.map((person) => <option key={person.profileId} value={person.profileId}>{person.name}</option>)}
     </select> : <p className="mt-2 flex min-h-11 items-center gap-2 break-words text-sm font-semibold" style={{ color: colors.text }}>
       {current ? <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colors.accent }} /> : null}
-      <span>{!snapshot ? "Caricamento..." : !available ? "Non disponibile" : current?.name ?? "Non assegnato"}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{!snapshot ? "Caricamento..." : !available ? "Non disponibile" : current?.name ?? "Non assegnato"}</span>
     </p>}
   </div>;
 }

@@ -423,54 +423,6 @@ a {
   }
 }
 
-.admin-leads-marketplace {
-  container: admin-leads-marketplace / inline-size;
-  min-width: 0;
-}
-
-.admin-leads-marketplace .admin-leads-header {
-  display: none;
-}
-
-.admin-leads-marketplace .admin-leads-row {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-}
-
-.admin-leads-marketplace .admin-leads-row > * {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.admin-leads-marketplace .admin-leads-row > :nth-child(2) p {
-  white-space: normal;
-}
-
-@container admin-leads-marketplace (min-width: 36rem) {
-  .admin-leads-marketplace .admin-leads-row {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@container admin-leads-marketplace (min-width: 54rem) {
-  .admin-leads-marketplace .admin-leads-header {
-    display: grid;
-  }
-
-  .admin-leads-marketplace .admin-leads-header,
-  .admin-leads-marketplace .admin-leads-row {
-    grid-template-columns:
-      minmax(0, 0.95fr)
-      minmax(0, 1.35fr)
-      minmax(0, 0.75fr)
-      minmax(0, 0.8fr)
-      minmax(0, 1fr)
-      minmax(0, 0.65fr);
-    gap: 12px;
-  }
-}
-
 @media (max-width: 959px) {
   .admin-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

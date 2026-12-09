@@ -58,6 +58,7 @@ import {
 
 const LeadVideoCall = dynamic(() => import("@/components/team-video-calendar").then(m => m.LeadVideoCall));
 const AdminGoldOffer = dynamic(() => import("@/components/admin-gold-lead").then(m => m.AdminGoldOffer));
+const AdminLeadPhotos = dynamic(() => import("@/components/admin-lead-photos").then(m => m.AdminLeadPhotos));
 
 type AdminLeadsResponse = {
   records: (AdminLeadRecord | AdminLeadListRecord | LeadPipelineRecord)[];
@@ -1077,6 +1078,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
           <div className="min-h-full bg-paper p-4 sm:rounded-xl sm:p-6 lg:mx-auto lg:max-w-6xl lg:p-8">
             {selectedRecord ? <LeadDetailPanel
               record={selectedRecord}
+              getAccessToken={getAccessToken}
               showVideoCalls={showVideoCalls}
               gold={selectedGold}
               goldControls={showGold && session.isSuperAdmin && !selectedRecord.lead ? (
@@ -1192,6 +1194,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
 
 function LeadDetailPanel({
   record,
+  getAccessToken,
   showVideoCalls,
   goldControls,
   gold,
@@ -1216,6 +1219,7 @@ function LeadDetailPanel({
   actionLoading,
 }: {
   record: AdminLeadRecord;
+  getAccessToken: () => Promise<string | null>;
   showVideoCalls: boolean;
   goldControls: React.ReactNode;
   gold?: AdminLeadListRecord["gold"];
@@ -1407,6 +1411,9 @@ function LeadDetailPanel({
           {record.property?.description?.trim() || "Nessuna nota facoltativa inserita."}
         </p>
       </section>
+
+      <AdminLeadPhotos key={record.ownerRequestId} ownerRequestId={record.ownerRequestId}
+        canUpload={canManage} getAccessToken={getAccessToken} />
 
       {!gold && <section className="mt-5 border-t border-slate-200 pt-5">
         <p className="text-sm font-bold text-ink">Disponibilita marketplace</p>

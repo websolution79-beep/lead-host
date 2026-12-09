@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ChevronDown } from "lucide-react";
 import { createPublicSupabaseClient } from "@/lib/supabase/client";
 import type { GoldOffer } from "@/lib/domain/gold-marketplace-server";
 import type { GoldStatus } from "@/lib/domain/gold-leads";
@@ -49,8 +50,8 @@ export function AdminGoldContact({ memberId }: { memberId: string }) {
   </section>;
 }
 
-export function AdminGoldOffer({ ownerRequestId, initialTitle = "", onSaved }: {
-  ownerRequestId: string; initialTitle?: string; onSaved?: () => void;
+export function AdminGoldOffer({ ownerRequestId, initialTitle = "", onSaved, collapsible = false }: {
+  ownerRequestId: string; initialTitle?: string; onSaved?: () => void; collapsible?: boolean;
 }) {
   const router = useRouter();
   const api = useGoldApi();
@@ -64,7 +65,9 @@ export function AdminGoldOffer({ ownerRequestId, initialTitle = "", onSaved }: {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
+  const [hasOpened, setHasOpened] = useState(false);
   useEffect(() => {
+    if (collapsible && !hasOpened) return;
     let active = true;
     api("?ownerRequestId=" + ownerRequestId).then(result => {
       if (!active) return;
@@ -74,9 +77,10 @@ export function AdminGoldOffer({ ownerRequestId, initialTitle = "", onSaved }: {
       setMemberId(current?.member_id ?? result.suggestedId ?? ""); setStatus(current?.status ?? "available"); setReady(true);
     }).catch(error => { if (active) setError(error.message); });
     return () => { active = false; };
-  }, [api, ownerRequestId, initialTitle]);
-  return <section className="my-4 grid gap-3 rounded-lg border border-amber-400 bg-amber-50/40 p-4">
-    <h3 className="font-bold text-amber-950">Lead GOLD · Trattativa privata</h3>
+  }, [api, ownerRequestId, initialTitle, collapsible, hasOpened]);
+  const titleLabel = "Lead GOLD · Trattativa privata";
+  const panelClass = "my-4 rounded-lg border border-amber-400 bg-amber-50/40";
+  const fields = <>
     <fieldset className="grid gap-3" disabled={!ready || busy}>
       <label className="grid gap-1 text-sm font-semibold">Titolo pubblico<input className="form-input" value={title} maxLength={180} onChange={e => setTitle(e.target.value)} /></label>
       <label className="grid gap-1 text-sm font-semibold">Descrizione pubblica
@@ -116,5 +120,20 @@ export function AdminGoldOffer({ ownerRequestId, initialTitle = "", onSaved }: {
     </div>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {feedback && <p role="status" className="text-sm text-emerald-800">{feedback}</p>}
+  </>;
+
+  if (!collapsible) return <section className={`${panelClass} grid gap-3 p-4`}>
+    <h3 className="font-bold text-amber-950">{titleLabel}</h3>
+    {fields}
   </section>;
+
+  return <details className={`${panelClass} group`} onToggle={event => {
+    if (event.currentTarget.open) setHasOpened(true);
+  }}>
+    <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-4 py-3 font-bold text-amber-950 focus-visible:outline-2 focus-visible:outline-amber-700 [&::-webkit-details-marker]:hidden">
+      {titleLabel}
+      <ChevronDown size={18} aria-hidden="true" className="shrink-0 group-open:rotate-180" />
+    </summary>
+    {hasOpened && <div className="grid gap-3 px-4 pb-4">{fields}</div>}
+  </details>;
 }

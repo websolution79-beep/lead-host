@@ -1093,7 +1093,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
                   </Link>
                 </details> : ["to_verify", "pending", "approved"].includes(selectedRecord.requestStatus)
                   ? <AdminGoldOffer key={selectedRecord.ownerRequestId} ownerRequestId={selectedRecord.ownerRequestId}
-                      initialTitle={buildDefaultTitle(selectedRecord)} onSaved={() => { setSelectedId(null); void loadRecords(); }} />
+                      collapsible initialTitle={buildDefaultTitle(selectedRecord)} onSaved={() => { setSelectedId(null); void loadRecords(); }} />
                   : null
               ) : null}
               canManage={canManageLeads}

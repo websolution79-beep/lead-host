@@ -1095,7 +1095,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
                     Apri annuncio
                   </Link>
                 </details> : ["to_verify", "pending", "approved"].includes(selectedRecord.requestStatus)
-                  ? <AdminGoldOffer key={selectedRecord.ownerRequestId} ownerRequestId={selectedRecord.ownerRequestId}
+                  ? <AdminGoldOffer key={`gold-draft-${selectedRecord.ownerRequestId}`} ownerRequestId={selectedRecord.ownerRequestId}
                       collapsible initialTitle={buildDefaultTitle(selectedRecord)} onSaved={() => { setSelectedId(null); void loadRecords(); }} />
                   : null
               ) : null}
@@ -1312,7 +1312,7 @@ function LeadDetailPanel({
           /> : null}
         </div>
       ) : null}
-      {showVideoCalls && <LeadVideoCall key={record.ownerRequestId} leadId={record.ownerRequestId} />}
+      {showVideoCalls && <LeadVideoCall key={`video-call-${record.ownerRequestId}`} leadId={record.ownerRequestId} />}
       {goldControls}
       {canManage && record.requestStatus === "to_verify" ? <AdminLeadPipelineMove
         key={`pipeline-move-${record.ownerRequestId}`} currentStageId={record.reviewPipelineStageId} disabled={isBusy}
@@ -1434,7 +1434,7 @@ function LeadDetailPanel({
         </p>
       </section>
 
-      <AdminLeadPhotos key={record.ownerRequestId} ownerRequestId={record.ownerRequestId}
+      <AdminLeadPhotos key={`property-photos-${record.ownerRequestId}`} ownerRequestId={record.ownerRequestId}
         canUpload={canManage} getAccessToken={getAccessToken} />
 
       {!gold && <section className="mt-5 border-t border-slate-200 pt-5">

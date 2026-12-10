@@ -43,7 +43,7 @@ export function MarketplaceFinancialEstimatePreviewModal({
   leadTitle: string;
   location: string | null;
   onClose: () => void;
-  viewer?: "admin" | "pm";
+  viewer?: "admin" | "internal" | "pm";
   overlayClassName?: string;
 }) {
   const result = calculateRevenueEstimate({
@@ -82,7 +82,7 @@ export function MarketplaceFinancialEstimatePreviewModal({
           <div className="flex min-w-0 items-center gap-3">
             <span className="rounded-lg bg-mint p-2 text-green"><Eye size={19} /></span>
             <div className="min-w-0">
-              <p className="section-kicker">{viewer === "admin" ? "Solo anteprima" : "Stima del lead"}</p>
+              <p className="section-kicker">{viewer === "internal" ? "Solo team interno" : viewer === "admin" ? "Solo anteprima" : "Stima del lead"}</p>
               <h2 className="truncate text-lg font-semibold text-ink" id="marketplace-estimate-preview-title">Stima finanziaria immobile</h2>
             </div>
           </div>

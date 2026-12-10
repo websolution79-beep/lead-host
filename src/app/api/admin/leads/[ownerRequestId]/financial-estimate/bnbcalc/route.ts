@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAdminAuditLog } from "@/lib/admin/audit";
-import { adminApiErrorResponse, requireSuperAdmin } from "@/lib/admin/auth";
+import { AdminApiError, adminApiErrorResponse, requireSuperAdmin } from "@/lib/admin/auth";
+import { getGoldOffer } from "@/lib/domain/gold-marketplace-server";
 import { createBnbcalcCohostAnalysis } from "@/lib/bnbcalc/client";
 import { convertAmountToEur } from "@/lib/bnbcalc/currency";
 import { BnbcalcApiError } from "@/lib/bnbcalc/response";
@@ -68,6 +70,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
   try {
     const payload = analysisSchema.parse(await request.json());
     const admin = await requireSuperAdmin(request);
+    if (!admin.isSuperAdmin && await getGoldOffer(admin.supabase as unknown as SupabaseClient, ownerRequestId)) {
+      throw new AdminApiError(403, "Solo il Super Admin puo avviare un'analisi per un lead GOLD.");
+    }
     supabase = admin.supabase;
     await requireOwnerRequest(supabase, ownerRequestId);
 

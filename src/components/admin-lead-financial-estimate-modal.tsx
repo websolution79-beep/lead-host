@@ -96,12 +96,16 @@ export function AdminLeadFinancialEstimateModal({
   ownerRequestId,
   leadTitle,
   location,
+  internalOnly = false,
+  readOnly = false,
   onClose,
   onSaved,
 }: {
   ownerRequestId: string;
   leadTitle: string;
   location: string | null;
+  internalOnly?: boolean;
+  readOnly?: boolean;
   onClose: () => void;
   onSaved: () => void | Promise<void>;
 }) {
@@ -143,7 +147,7 @@ export function AdminLeadFinancialEstimateModal({
       const headers = { Authorization: `Bearer ${data.session.access_token}` };
       const [response, bnbcalcResponse] = await Promise.all([
         fetch(`/api/admin/leads/${ownerRequestId}/financial-estimate`, { headers }),
-        fetch(
+        readOnly ? null : fetch(
           `/api/admin/leads/${ownerRequestId}/financial-estimate/bnbcalc`,
           { headers },
         ),
@@ -154,23 +158,29 @@ export function AdminLeadFinancialEstimateModal({
         template?: ApiTemplate;
         logoUrl?: string | null;
       };
-      const bnbcalcPayload = (await bnbcalcResponse.json()) as {
+      const bnbcalcPayload = (await bnbcalcResponse?.json()) as {
         error?: string;
         configured?: boolean;
         defaults?: BnbcalcInput;
         latestAnalysis?: BnbcalcResult | null;
-      };
+      } | undefined;
       if (cancelled) return;
-      if (!response.ok || !payload.template) {
+      if (!response.ok) {
         setError(payload.error ?? "Non riesco a caricare la stima finanziaria.");
         setLoading(false);
         return;
       }
-      const nextForm = toForm(payload.estimate ?? null, payload.template);
+      const template = payload.template ?? payload.estimate;
+      if (!template || (readOnly && !payload.estimate)) {
+        setError(readOnly ? "Non è ancora stata salvata una stima per questo Lead GOLD." : "Non riesco a caricare la stima finanziaria.");
+        setLoading(false);
+        return;
+      }
+      const nextForm = toForm(payload.estimate ?? null, template);
       if (
         !payload.estimate &&
-        bnbcalcResponse.ok &&
-        bnbcalcPayload.latestAnalysis
+        bnbcalcResponse?.ok &&
+        bnbcalcPayload?.latestAnalysis
       ) {
         nextForm.adrPerNight = bnbcalcPayload.latestAnalysis.adrEur;
         nextForm.occupancyRate =
@@ -178,23 +188,28 @@ export function AdminLeadFinancialEstimateModal({
       }
       setForm(nextForm);
       setLogoUrl(payload.logoUrl ?? null);
-      if (bnbcalcResponse.ok && bnbcalcPayload.defaults) {
+      if (bnbcalcResponse?.ok && bnbcalcPayload?.defaults) {
         setBnbcalcInput(bnbcalcPayload.defaults);
         setBnbcalcConfigured(bnbcalcPayload.configured ?? false);
         setLastAnalysis(bnbcalcPayload.latestAnalysis ?? null);
-      } else {
+      } else if (!readOnly) {
         setBnbcalcConfigured(false);
         setAnalysisError(
-          bnbcalcPayload.error ?? "Non riesco a preparare l'analisi BNBCalc.",
+          bnbcalcPayload?.error ?? "Non riesco a preparare l'analisi BNBCalc.",
         );
       }
       setLoading(false);
     }
-    void load();
+    void load().catch(() => {
+      if (!cancelled) {
+        setError("Non riesco a caricare la stima finanziaria.");
+        setLoading(false);
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [ownerRequestId, supabase]);
+  }, [ownerRequestId, readOnly, supabase]);
 
   const result = form
     ? calculateRevenueEstimate({
@@ -300,7 +315,7 @@ export function AdminLeadFinancialEstimateModal({
   }
 
   async function save() {
-    if (!form) return;
+    if (!form || readOnly) return;
     const mix = form.airbnbMixRate + form.bookingMixRate + form.directMixRate;
     if (Math.abs(mix - 1) > 0.0001) {
       setError("Il mix dei canali deve totalizzare il 100%.");
@@ -322,7 +337,7 @@ export function AdminLeadFinancialEstimateModal({
           Authorization: `Bearer ${data.session.access_token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(form),
+        body: JSON.stringify(internalOnly ? { ...form, isVisible: false } : form),
       },
     );
     const payload = (await response.json()) as { error?: string };
@@ -336,6 +351,16 @@ export function AdminLeadFinancialEstimateModal({
     onClose();
   }
 
+  if (readOnly && form) {
+    return <MarketplaceFinancialEstimatePreviewModal
+      data={toPreviewData(form, logoUrl)}
+      leadTitle={leadTitle}
+      location={location}
+      onClose={onClose}
+      viewer="internal"
+    />;
+  }
+
   return (
     <div
       className="fixed inset-0 z-[100] flex items-end bg-slate-950/55 sm:items-center sm:justify-center sm:p-5"
@@ -346,7 +371,7 @@ export function AdminLeadFinancialEstimateModal({
       <div className="flex h-[100dvh] w-full min-w-0 flex-col overflow-hidden bg-white shadow-2xl sm:h-auto sm:max-h-[92dvh] sm:max-w-4xl sm:rounded-lg">
         <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 sm:px-6">
           <div className="min-w-0">
-            <p className="section-kicker">Stima Marketplace</p>
+            <p className="section-kicker">{internalOnly ? "Solo team interno" : "Stima Marketplace"}</p>
             <h2
               className="mt-1 text-xl font-semibold text-ink sm:text-2xl"
               id="marketplace-financial-estimate-title"
@@ -372,7 +397,9 @@ export function AdminLeadFinancialEstimateModal({
                 <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
                   <Calculator className="mt-0.5 shrink-0" size={19} />
                   <p>
-                    Questa stima è interna. Verrà associata al lead ma non è ancora visibile nel Marketplace.
+                    {internalOnly
+                      ? "La stima GOLD resta interna e non viene mostrata ai Property Manager."
+                      : "Questa stima è interna. Verrà associata al lead ma non è ancora visibile nel Marketplace."}
                   </p>
                 </div>
                 <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:p-5">
@@ -484,7 +511,7 @@ export function AdminLeadFinancialEstimateModal({
                 </div>
               </section>
 
-              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
+              {!internalOnly ? <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
                 <input
                   className="mt-0.5 size-4 accent-emerald-700"
                   type="checkbox"
@@ -495,7 +522,7 @@ export function AdminLeadFinancialEstimateModal({
                   <strong className="block">Mostra la stima nel Marketplace</strong>
                   <span className="mt-1 block leading-5">Il Property Manager potrà vedere l&apos;anteprima economica e aprire la stima dettagliata prima dell&apos;acquisto.</span>
                 </span>
-              </label>
+              </label> : null}
 
               <details className="rounded-lg border border-slate-200 bg-white">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-ink sm:p-5">
@@ -534,11 +561,11 @@ export function AdminLeadFinancialEstimateModal({
         </div>
 
         <footer className="flex flex-col-reverse gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
-          <button className="btn btn-secondary" type="button" disabled={saving} onClick={onClose}>Annulla</button>
-          <button className="btn btn-secondary" type="button" disabled={loading || !form} onClick={() => setPreviewOpen(true)}>Apri anteprima</button>
-          <button className="btn btn-primary" type="button" disabled={loading || saving || !form} onClick={() => void save()}>
+          <button className="btn btn-secondary" type="button" disabled={saving} onClick={onClose}>{readOnly ? "Chiudi" : "Annulla"}</button>
+          {!readOnly ? <button className="btn btn-secondary" type="button" disabled={loading || !form} onClick={() => setPreviewOpen(true)}>Apri anteprima</button> : null}
+          {!readOnly ? <button className="btn btn-primary" type="button" disabled={loading || saving || !form} onClick={() => void save()}>
             <Save size={17} /> {saving ? "Salvataggio..." : "Salva stima"}
-          </button>
+          </button> : null}
         </footer>
       </div>
       {previewOpen && form ? (

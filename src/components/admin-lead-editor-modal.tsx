@@ -81,7 +81,7 @@ export function AdminLeadEditorModal({
   onSaved,
 }: AdminLeadEditorModalProps) {
   const supabase = useMemo(() => createPublicSupabaseClient(), []);
-  const { userId } = useAppSession();
+  const { userId, isSuperAdmin } = useAppSession();
   const [draft, setDraft] = useState<LeadEditDraft>(() =>
     buildDraft(record, approvalDraft),
   );
@@ -530,6 +530,17 @@ export function AdminLeadEditorModal({
               </div>
             </EditorSection>}
 
+            {isGold && isSuperAdmin ? (
+              <EditorSection icon={Calculator} title="Stima finanziaria GOLD">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-sm text-muted">Solo team interno</p>
+                  <button className="btn btn-secondary" type="button" onClick={() => setFinancialEstimateOpen(true)}>
+                    <Calculator size={17} /> Gestisci stima
+                  </button>
+                </div>
+              </EditorSection>
+            ) : null}
+
             <EditorSection icon={FileCheck2} title="Consensi e note interne">
               <div className="grid gap-3">
                 <ConsentField
@@ -595,6 +606,7 @@ export function AdminLeadEditorModal({
           ownerRequestId={record.ownerRequestId}
           leadTitle={draft.leadTitle || record.lead?.title || "Nuovo lead"}
           location={[draft.preciseAddress, draft.city].filter(Boolean).join(", ") || null}
+          internalOnly={isGold}
           onClose={() => setFinancialEstimateOpen(false)}
           onSaved={onSaved}
         />

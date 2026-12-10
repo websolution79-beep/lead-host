@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   BadgeCheck,
+  Calculator,
   ChevronRight,
   CheckCircle2,
   Clock3,
@@ -29,6 +30,7 @@ import { createPublicSupabaseClient } from "@/lib/supabase/client";
 import { getLeadAccessToken } from "@/lib/auth/lead-access-token";
 import { ADMIN_NEW_LEADS_COUNT_EVENT } from "@/components/admin-lead-nav-badge";
 import { AdminLeadEditorModal } from "@/components/admin-lead-editor-modal";
+import { AdminLeadFinancialEstimateModal } from "@/components/admin-lead-financial-estimate-modal";
 import { LeadPresenceBanner } from "@/components/lead-presence-banner";
 import { AdminLeadPipelineMove } from "@/components/admin-lead-pipeline-move";
 import { AdminLeadVerificationCompensation } from "@/components/admin-lead-verification-compensation";
@@ -1081,6 +1083,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
               getAccessToken={getAccessToken}
               showVideoCalls={showVideoCalls}
               gold={selectedGold}
+              showGoldEstimate={showGold && !session.isSuperAdmin}
               goldControls={showGold && session.isSuperAdmin && !selectedRecord.lead ? (
                 selectedGold ? <details key={selectedGold.id} className="mt-4 rounded-lg border border-amber-200 p-3">
                   <summary className="cursor-pointer rounded px-2 py-2 text-sm font-bold text-ink">
@@ -1198,6 +1201,7 @@ function LeadDetailPanel({
   showVideoCalls,
   goldControls,
   gold,
+  showGoldEstimate,
   canManage,
   canManuallyPublishTelegram,
   canPublishToPrime,
@@ -1223,6 +1227,7 @@ function LeadDetailPanel({
   showVideoCalls: boolean;
   goldControls: React.ReactNode;
   gold?: AdminLeadListRecord["gold"];
+  showGoldEstimate: boolean;
   canManage: boolean;
   canManuallyPublishTelegram: boolean;
   canPublishToPrime: boolean;
@@ -1246,6 +1251,7 @@ function LeadDetailPanel({
   onApprovalDraftChange: (update: Partial<ApprovalPriceDraft>) => void;
   actionLoading: string | null;
 }) {
+  const [goldEstimateOpen, setGoldEstimateOpen] = useState(false);
   const canApprove =
     canManage &&
     (isNewLead(record) ||
@@ -1292,6 +1298,26 @@ function LeadDetailPanel({
 
       {showVideoCalls && <LeadVideoCall key={record.ownerRequestId} leadId={record.ownerRequestId} />}
       {goldControls}
+      {showGoldEstimate && gold ? (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 p-3">
+          <div>
+            <p className="text-sm font-bold text-ink">Stima finanziaria GOLD</p>
+            <p className="text-xs text-muted">Solo team interno</p>
+          </div>
+          <button className="btn btn-secondary" type="button" onClick={() => setGoldEstimateOpen(true)}>
+            <Calculator size={17} /> Visualizza stima
+          </button>
+          {goldEstimateOpen ? <AdminLeadFinancialEstimateModal
+            ownerRequestId={record.ownerRequestId}
+            leadTitle={gold.title}
+            location={record.property?.city ?? null}
+            internalOnly
+            readOnly
+            onClose={() => setGoldEstimateOpen(false)}
+            onSaved={() => {}}
+          /> : null}
+        </div>
+      ) : null}
       {canManage && record.requestStatus === "to_verify" ? <AdminLeadPipelineMove
         key={`pipeline-move-${record.ownerRequestId}`} currentStageId={record.reviewPipelineStageId} disabled={isBusy}
         onMove={(stageId) => onPipelineMove(record, stageId)} /> : null}

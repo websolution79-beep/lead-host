@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAdminAuditLog } from "@/lib/admin/audit";
-import { adminApiErrorResponse, requireSuperAdmin } from "@/lib/admin/auth";
+import { AdminApiError, adminApiErrorResponse, requireSuperAdmin } from "@/lib/admin/auth";
+import { getGoldOffer } from "@/lib/domain/gold-marketplace-server";
 import {
   MARKETPLACE_FINANCIAL_TEMPLATE_DEFAULTS,
   type MarketplaceFinancialTemplatePayload,
@@ -54,8 +56,10 @@ const estimateSchema = z
 export async function GET(request: NextRequest, context: RouteContext) {
   try {
     const { ownerRequestId } = await context.params;
-    const { supabase } = await requireSuperAdmin(request);
+    const { supabase, isSuperAdmin } = await requireSuperAdmin(request);
     const lead = await getLead(supabase, ownerRequestId);
+    const isGold = !lead && Boolean(await getGoldOffer(supabase as unknown as SupabaseClient, ownerRequestId));
+    const readOnly = isGold && !isSuperAdmin;
 
     const [estimateResult, template] = await Promise.all([
       supabase
@@ -63,11 +67,11 @@ export async function GET(request: NextRequest, context: RouteContext) {
         .select("*")
         .eq("owner_request_id", ownerRequestId)
         .maybeSingle(),
-      getTemplate(supabase),
+      readOnly ? null : getTemplate(supabase),
     ]);
     if (estimateResult.error) throw estimateResult.error;
 
-    const logoPath = estimateResult.data?.logo_path ?? template.logo_path;
+    const logoPath = estimateResult.data?.logo_path ?? template?.logo_path;
     const signedLogo = logoPath
       ? await supabase.storage
           .from("marketplace-financial-branding")
@@ -78,7 +82,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
     return NextResponse.json(
       {
         leadId: lead?.id ?? null,
-        estimate: estimateResult.data,
+        estimate: isGold && estimateResult.data
+          ? { ...estimateResult.data, is_visible: false }
+          : estimateResult.data,
         template,
         logoUrl: signedLogo?.data?.signedUrl ?? null,
       },
@@ -95,6 +101,10 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     const payload = estimateSchema.parse(await request.json());
     const { supabase, profile, isSuperAdmin } = await requireSuperAdmin(request);
     const lead = await getLead(supabase, ownerRequestId);
+    const isGold = !lead && Boolean(await getGoldOffer(supabase as unknown as SupabaseClient, ownerRequestId));
+    if (isGold && !isSuperAdmin) {
+      throw new AdminApiError(403, "Solo il Super Admin puo modificare la stima GOLD.");
+    }
 
     const existing = await supabase
       .from("marketplace_financial_estimates")
@@ -120,7 +130,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
       taxRate: payload.taxRate,
     });
     const values = {
-      is_visible: payload.isVisible,
+      is_visible: !isGold && payload.isVisible,
       adr_per_night: payload.adrPerNight,
       occupancy_rate: payload.occupancyRate,
       days_available: payload.daysAvailable,

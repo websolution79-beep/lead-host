@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Download, Eye, X } from "lucide-react";
 import {
   calculateRevenueEstimate,
@@ -49,6 +49,7 @@ export function MarketplaceFinancialEstimatePreviewModal({
 }) {
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
+  const reportRef = useRef<HTMLElement>(null);
   const result = calculateRevenueEstimate({
     calculationMode: "adr_occupancy",
     adrPerNight: data.adrPerNight,
@@ -84,18 +85,16 @@ export function MarketplaceFinancialEstimatePreviewModal({
     { label: "Occupazione", value: formatPercent(data.occupancyRate) },
   ];
   const channelMix = `Mix Airbnb ${formatPercent(data.airbnbMixRate)} · Booking ${formatPercent(data.bookingMixRate)} · Diretto ${formatPercent(data.directMixRate)}`;
+  const logoUrl = data.logoUrl ?? (/^lead host$/i.test(data.brandName.trim()) ? "/images/lead-host-logo.png" : null);
 
   async function downloadPdf() {
+    const report = reportRef.current;
+    if (!report) return;
     setDownloading(true);
     setDownloadError("");
     try {
-      const { createMarketplaceEstimatePdf, marketplaceEstimatePdfFilename } = await import("@/lib/financial/marketplace-estimate-pdf");
-      const report = createMarketplaceEstimatePdf({
-        brandName: data.brandName, reportTitle: data.reportTitle, headerText: data.headerText,
-        leadTitle, location, monthlyNet, annualNet, analysis, metrics, channelMix, disclaimer,
-        contactDetails: data.contactDetails, internalOnly: viewer === "internal",
-      });
-      report.save(marketplaceEstimatePdfFilename(leadTitle));
+      const { downloadMarketplaceEstimatePdf } = await import("@/lib/financial/marketplace-estimate-pdf");
+      await downloadMarketplaceEstimatePdf(report, leadTitle);
     } catch {
       setDownloadError("Non riesco a scaricare il PDF. Riprova.");
     } finally {
@@ -130,13 +129,14 @@ export function MarketplaceFinancialEstimatePreviewModal({
 
         <main className="mx-auto max-w-3xl p-4 sm:p-8">
           {downloadError ? <p className="mb-4 text-sm font-semibold text-red-700" role="alert">{downloadError}</p> : null}
-          <article className="overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-slate-200">
+          <article ref={reportRef} className="overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-slate-200">
             <div className="border-b-4 border-green px-6 py-7 text-center sm:px-10 sm:py-10">
-              {data.logoUrl ? (
-                <img alt={data.brandName} className="mx-auto mb-5 max-h-16 max-w-52 object-contain" src={data.logoUrl} />
+              {logoUrl ? (
+                <img alt={data.brandName} className="mx-auto mb-5 max-h-16 max-w-52 object-contain" src={logoUrl} />
               ) : (
                 <p className="text-sm font-bold uppercase tracking-[0.18em] text-green">{data.brandName}</p>
               )}
+              {viewer === "internal" ? <p className="mb-2 text-xs font-bold uppercase text-green">Solo team interno</p> : null}
               {data.headerText ? <p className="mb-3 text-sm text-muted">{data.headerText}</p> : null}
               <h3 className="text-2xl font-bold text-ink sm:text-3xl">{data.reportTitle}</h3>
               <p className="mt-3 text-lg font-semibold text-ink">{leadTitle}</p>

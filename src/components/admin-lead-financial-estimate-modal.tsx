@@ -107,7 +107,7 @@ export function AdminLeadFinancialEstimateModal({
   internalOnly?: boolean;
   readOnly?: boolean;
   onClose: () => void;
-  onSaved: () => void | Promise<void>;
+  onSaved?: () => void | Promise<void>;
 }) {
   const supabase = useMemo(() => createPublicSupabaseClient(), []);
   const [form, setForm] = useState<EstimateForm | null>(null);
@@ -172,7 +172,7 @@ export function AdminLeadFinancialEstimateModal({
       }
       const template = payload.template ?? payload.estimate;
       if (!template || (readOnly && !payload.estimate)) {
-        setError(readOnly ? "Non è ancora stata salvata una stima per questo Lead GOLD." : "Non riesco a caricare la stima finanziaria.");
+        setError(readOnly ? "Non è ancora stata salvata una stima per questo lead." : "Non riesco a caricare la stima finanziaria.");
         setLoading(false);
         return;
       }
@@ -346,7 +346,7 @@ export function AdminLeadFinancialEstimateModal({
       setSaving(false);
       return;
     }
-    await onSaved();
+    await onSaved?.();
     setSaving(false);
     onClose();
   }
@@ -357,7 +357,7 @@ export function AdminLeadFinancialEstimateModal({
       leadTitle={leadTitle}
       location={location}
       onClose={onClose}
-      viewer="internal"
+      viewer={internalOnly ? "internal" : "admin"}
     />;
   }
 

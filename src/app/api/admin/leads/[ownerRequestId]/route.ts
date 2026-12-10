@@ -103,12 +103,26 @@ export async function GET(request: NextRequest, context: RouteContext) {
     if (!z.string().uuid().safeParse(ownerRequestId).success) {
       return NextResponse.json({ error: "Identificativo lead non valido." }, { status: 400 });
     }
-    const [record] = await fetchAdminLeadRecords(supabase, [ownerRequestId]);
+    const [[record], hasFinancialEstimate] = await Promise.all([
+      fetchAdminLeadRecords(supabase, [ownerRequestId]),
+      hasSavedFinancialEstimate(supabase, ownerRequestId).catch(() => false),
+    ]);
     if (!record) return NextResponse.json({ error: "Lead non trovato." }, { status: 404 });
-    return NextResponse.json({ record }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ record, hasFinancialEstimate }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return adminApiErrorResponse(error);
   }
+}
+
+async function hasSavedFinancialEstimate(supabase: ServiceClient, ownerRequestId: string) {
+  const { data, error } = await supabase
+    .from("marketplace_financial_estimates")
+    .select("id")
+    .eq("owner_request_id", ownerRequestId)
+    .abortSignal(AbortSignal.timeout(2000))
+    .limit(1)
+    .maybeSingle();
+  return !error && Boolean(data);
 }
 
 export async function PATCH(request: NextRequest, context: RouteContext) {

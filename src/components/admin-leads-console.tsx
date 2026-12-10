@@ -147,7 +147,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
     listAbort.current?.abort();
     listAbort.current = null;
   }, []);
-  const [detailRecord, setDetailRecord] = useState<AdminLeadRecord | null>(null);
+  const [detailRecord, setDetailRecord] = useState<(AdminLeadRecord & { hasFinancialEstimate?: boolean }) | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [listPage, setListPage] = useState<{ records: AdminLeadListRecord[]; pagination: NonNullable<AdminLeadsResponse["pagination"]> } | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
@@ -534,10 +534,10 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
       const response = await fetch(`/api/admin/leads/${id}`, {
         headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: controller.signal,
       });
-      const payload = await response.json() as { record?: AdminLeadRecord; error?: string };
+      const payload = await response.json() as { record?: AdminLeadRecord; hasFinancialEstimate?: boolean; error?: string };
       if (loadId !== detailLoadId.current) return;
       if (!response.ok || !payload.record || payload.record.ownerRequestId !== id) throw new Error(payload.error ?? "Non riesco a caricare il dettaglio.");
-      setDetailRecord(payload.record);
+      setDetailRecord({ ...payload.record, hasFinancialEstimate: payload.hasFinancialEstimate === true });
       initializeApprovalDraft(payload.record);
     } catch (cause) {
       if (loadId !== detailLoadId.current) return;
@@ -558,11 +558,10 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
     } else if (record.lead?.publishedAt) {
       void recordPublishedLeadView(record.lead.id);
     }
-    if ("summaryOnly" in record) {
-      void loadDetail(record.ownerRequestId, detailLoadId.current);
-    } else {
+    if (!("summaryOnly" in record)) {
       initializeApprovalDraft(record);
     }
+    void loadDetail(record.ownerRequestId, detailLoadId.current);
   }
 
   function initializeApprovalDraft(record: AdminLeadRecord) {
@@ -1079,11 +1078,12 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
         >
           <div className="min-h-full bg-paper p-4 sm:rounded-xl sm:p-6 lg:mx-auto lg:max-w-6xl lg:p-8">
             {selectedRecord ? <LeadDetailPanel
+              key={selectedRecord.ownerRequestId}
               record={selectedRecord}
               getAccessToken={getAccessToken}
               showVideoCalls={showVideoCalls}
               gold={selectedGold}
-              showGoldEstimate={showGold && !session.isSuperAdmin}
+              hasFinancialEstimate={detailRecord?.ownerRequestId === selectedRecord.ownerRequestId && detailRecord.hasFinancialEstimate === true}
               goldControls={showGold && session.isSuperAdmin && !selectedRecord.lead ? (
                 selectedGold ? <details key={selectedGold.id} className="mt-4 rounded-lg border border-amber-200 p-3">
                   <summary className="cursor-pointer rounded px-2 py-2 text-sm font-bold text-ink">
@@ -1142,9 +1142,10 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
           }
           onClose={() => setEditingId(null)}
           onSaved={async () => {
+            const loadId = detailLoadId.current;
             await loadRecords();
-            if (detailRecord && selectedId === detailRecord.ownerRequestId) {
-              await loadDetail(selectedId, detailLoadId.current);
+            if (selectedId === editingRecord.ownerRequestId && loadId === detailLoadId.current) {
+              await loadDetail(selectedId, loadId);
             }
           }}
         />
@@ -1201,7 +1202,7 @@ function LeadDetailPanel({
   showVideoCalls,
   goldControls,
   gold,
-  showGoldEstimate,
+  hasFinancialEstimate,
   canManage,
   canManuallyPublishTelegram,
   canPublishToPrime,
@@ -1227,7 +1228,7 @@ function LeadDetailPanel({
   showVideoCalls: boolean;
   goldControls: React.ReactNode;
   gold?: AdminLeadListRecord["gold"];
-  showGoldEstimate: boolean;
+  hasFinancialEstimate: boolean;
   canManage: boolean;
   canManuallyPublishTelegram: boolean;
   canPublishToPrime: boolean;
@@ -1251,7 +1252,7 @@ function LeadDetailPanel({
   onApprovalDraftChange: (update: Partial<ApprovalPriceDraft>) => void;
   actionLoading: string | null;
 }) {
-  const [goldEstimateOpen, setGoldEstimateOpen] = useState(false);
+  const [estimateOpen, setEstimateOpen] = useState(false);
   const canApprove =
     canManage &&
     (isNewLead(record) ||
@@ -1296,28 +1297,23 @@ function LeadDetailPanel({
         </div>
       </div>
 
-      {showVideoCalls && <LeadVideoCall key={record.ownerRequestId} leadId={record.ownerRequestId} />}
-      {goldControls}
-      {showGoldEstimate && gold ? (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 p-3">
-          <div>
-            <p className="text-sm font-bold text-ink">Stima finanziaria GOLD</p>
-            <p className="text-xs text-muted">Solo team interno</p>
-          </div>
-          <button className="btn btn-secondary" type="button" onClick={() => setGoldEstimateOpen(true)}>
-            <Calculator size={17} /> Visualizza stima
+      {hasFinancialEstimate ? (
+        <div className="mt-4">
+          <button className="btn btn-secondary w-full sm:w-auto" type="button" onClick={() => setEstimateOpen(true)}>
+            <Calculator size={17} aria-hidden="true" /> Apri Stima Immobile
           </button>
-          {goldEstimateOpen ? <AdminLeadFinancialEstimateModal
+          {estimateOpen ? <AdminLeadFinancialEstimateModal
             ownerRequestId={record.ownerRequestId}
-            leadTitle={gold.title}
+            leadTitle={gold?.title ?? record.lead?.title ?? buildDefaultTitle(record)}
             location={record.property?.city ?? null}
-            internalOnly
+            internalOnly={Boolean(gold)}
             readOnly
-            onClose={() => setGoldEstimateOpen(false)}
-            onSaved={() => {}}
+            onClose={() => setEstimateOpen(false)}
           /> : null}
         </div>
       ) : null}
+      {showVideoCalls && <LeadVideoCall key={record.ownerRequestId} leadId={record.ownerRequestId} />}
+      {goldControls}
       {canManage && record.requestStatus === "to_verify" ? <AdminLeadPipelineMove
         key={`pipeline-move-${record.ownerRequestId}`} currentStageId={record.reviewPipelineStageId} disabled={isBusy}
         onMove={(stageId) => onPipelineMove(record, stageId)} /> : null}

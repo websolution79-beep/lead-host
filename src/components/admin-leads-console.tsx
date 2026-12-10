@@ -1297,12 +1297,13 @@ function LeadDetailPanel({
         </div>
       </div>
 
-      {hasFinancialEstimate ? (
-        <div className="mt-4">
-          <button className="btn btn-secondary w-full sm:w-auto" type="button" onClick={() => setEstimateOpen(true)}>
+      {showVideoCalls || hasFinancialEstimate ? (
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start" aria-label="Azioni sul lead" role="group">
+          {showVideoCalls ? <LeadVideoCall key={`video-call-${record.ownerRequestId}`} leadId={record.ownerRequestId} /> : null}
+          {hasFinancialEstimate ? <button className="btn w-full border border-sky-300 bg-sky-50 text-sky-950 hover:border-sky-400 hover:bg-sky-100 sm:w-auto" type="button" onClick={() => setEstimateOpen(true)}>
             <Calculator size={17} aria-hidden="true" /> Apri Stima Immobile
-          </button>
-          {estimateOpen ? <AdminLeadFinancialEstimateModal
+          </button> : null}
+          {hasFinancialEstimate && estimateOpen ? <AdminLeadFinancialEstimateModal
             ownerRequestId={record.ownerRequestId}
             leadTitle={gold?.title ?? record.lead?.title ?? buildDefaultTitle(record)}
             location={record.property?.city ?? null}
@@ -1312,7 +1313,6 @@ function LeadDetailPanel({
           /> : null}
         </div>
       ) : null}
-      {showVideoCalls && <LeadVideoCall key={`video-call-${record.ownerRequestId}`} leadId={record.ownerRequestId} />}
       {goldControls}
       {canManage && record.requestStatus === "to_verify" ? <AdminLeadPipelineMove
         key={`pipeline-move-${record.ownerRequestId}`} currentStageId={record.reviewPipelineStageId} disabled={isBusy}

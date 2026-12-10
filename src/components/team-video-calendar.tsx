@@ -186,12 +186,14 @@ export function LeadVideoCall({ leadId }: { leadId: string }) {
   const call = detail?.call;
   const active = call && call.status !== "cancelled";
   const week = active ? `&day=${DateTime.fromISO(call.starts_at, { zone: TEAM_TIME_ZONE }).toISODate()}` : "";
-  return <div className="my-4 flex flex-wrap items-center gap-2">
-    <a className={button} href={`/admin/videochiamate?lead=${leadId}${week}`}><Video size={16} />{active ? "Gestisci videochiamata" : "Fissa videochiamata"}</a>
-    <button className={button} type="button" aria-label="Copia ID lead" title="Copia ID lead" onClick={async () => {
-      try { await navigator.clipboard.writeText(leadId); setCopyStatus("ID lead copiato."); }
-      catch { setCopyStatus("Copia non disponibile."); }
-    }}><Copy size={16} /></button>
+  return <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex items-center gap-2">
+      <a className="btn btn-primary min-w-0 flex-1 text-center sm:flex-none" href={`/admin/videochiamate?lead=${leadId}${week}`}><Video size={16} className="shrink-0" aria-hidden="true" />{active ? "Gestisci videochiamata" : "Fissa videochiamata"}</a>
+      <button className={`${button} size-12 shrink-0`} type="button" aria-label="Copia ID lead" title="Copia ID lead" onClick={async () => {
+        try { await navigator.clipboard.writeText(leadId); setCopyStatus("ID lead copiato."); }
+        catch { setCopyStatus("Copia non disponibile."); }
+      }}><Copy size={16} aria-hidden="true" /></button>
+    </div>
     {copyStatus && <span role="status" className="text-sm text-muted">{copyStatus}</span>}
     {call && <span className="text-sm text-muted">{format(call.starts_at)} · {detail?.member || "Team"}{call.status === "cancelled" ? " · Annullata" : call.status !== "confirmed" ? " · Sincronizzazione in sospeso" : ""}</span>}
     {call?.status === "confirmed" && call.meet_url?.startsWith("https://meet.google.com/") && <a className={button} href={call.meet_url} target="_blank" rel="noreferrer">Meet</a>}

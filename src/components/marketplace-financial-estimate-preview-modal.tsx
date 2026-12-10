@@ -1,6 +1,7 @@
 "use client";
 
-import { Eye, X } from "lucide-react";
+import { useState } from "react";
+import { Download, Eye, X } from "lucide-react";
 import {
   calculateRevenueEstimate,
   getMarketplaceFinancialSummary,
@@ -46,6 +47,8 @@ export function MarketplaceFinancialEstimatePreviewModal({
   viewer?: "admin" | "internal" | "pm";
   overlayClassName?: string;
 }) {
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
   const result = calculateRevenueEstimate({
     calculationMode: "adr_occupancy",
     adrPerNight: data.adrPerNight,
@@ -69,6 +72,36 @@ export function MarketplaceFinancialEstimatePreviewModal({
       "",
     )
     .trim();
+  const monthlyNet = formatCurrency(marketplaceSummary.monthlyNet);
+  const annualNet = formatCurrency(marketplaceSummary.annualNet);
+  const analysis = [
+    { label: "Incasso lordo annuo", value: formatCurrency(result.gross_annual_revenue) },
+    { label: "Commissioni OTA", value: `- ${formatCurrency(result.ota_commission_gross)}`, negative: true },
+  ];
+  const metrics = [
+    analysis[0],
+    { label: "ADR", value: formatCurrency(data.adrPerNight) },
+    { label: "Occupazione", value: formatPercent(data.occupancyRate) },
+  ];
+  const channelMix = `Mix Airbnb ${formatPercent(data.airbnbMixRate)} · Booking ${formatPercent(data.bookingMixRate)} · Diretto ${formatPercent(data.directMixRate)}`;
+
+  async function downloadPdf() {
+    setDownloading(true);
+    setDownloadError("");
+    try {
+      const { createMarketplaceEstimatePdf, marketplaceEstimatePdfFilename } = await import("@/lib/financial/marketplace-estimate-pdf");
+      const report = createMarketplaceEstimatePdf({
+        brandName: data.brandName, reportTitle: data.reportTitle, headerText: data.headerText,
+        leadTitle, location, monthlyNet, annualNet, analysis, metrics, channelMix, disclaimer,
+        contactDetails: data.contactDetails, internalOnly: viewer === "internal",
+      });
+      report.save(marketplaceEstimatePdfFilename(leadTitle));
+    } catch {
+      setDownloadError("Non riesco a scaricare il PDF. Riprova.");
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   return (
     <div
@@ -86,10 +119,17 @@ export function MarketplaceFinancialEstimatePreviewModal({
               <h2 className="truncate text-lg font-semibold text-ink" id="marketplace-estimate-preview-title">Stima finanziaria immobile</h2>
             </div>
           </div>
-          <button className="icon-button shrink-0" type="button" title="Chiudi anteprima" onClick={onClose}><X size={19} /></button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button className="btn btn-secondary min-h-11 px-3" type="button" title="Scarica PDF" aria-label="Scarica PDF" disabled={downloading} onClick={() => void downloadPdf()}>
+              <Download size={17} aria-hidden="true" />
+              <span className="hidden sm:inline">{downloading ? "Preparazione..." : "Scarica PDF"}</span>
+            </button>
+            <button className="icon-button shrink-0" type="button" title="Chiudi anteprima" onClick={onClose}><X size={19} /></button>
+          </div>
         </header>
 
         <main className="mx-auto max-w-3xl p-4 sm:p-8">
+          {downloadError ? <p className="mb-4 text-sm font-semibold text-red-700" role="alert">{downloadError}</p> : null}
           <article className="overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-slate-200">
             <div className="border-b-4 border-green px-6 py-7 text-center sm:px-10 sm:py-10">
               {data.logoUrl ? (
@@ -105,29 +145,26 @@ export function MarketplaceFinancialEstimatePreviewModal({
 
             <section className="mx-4 mt-6 border border-slate-300 bg-blue-50 px-5 py-6 text-center sm:mx-10 sm:mt-9 sm:px-8 sm:py-9">
               <p className="text-xs font-bold uppercase tracking-[0.12em] text-blue-950">Netto mensile immobile</p>
-              <p className="mt-3 text-4xl font-bold text-ink sm:text-5xl">{formatCurrency(marketplaceSummary.monthlyNet)}</p>
-              <p className="mt-3 text-lg font-semibold text-ink">Netto annuo immobile: {formatCurrency(marketplaceSummary.annualNet)}</p>
+              <p className="mt-3 text-4xl font-bold text-ink sm:text-5xl">{monthlyNet}</p>
+              <p className="mt-3 text-lg font-semibold text-ink">Netto annuo immobile: {annualNet}</p>
             </section>
 
             <section className="px-4 pb-4 pt-9 sm:px-10 sm:pb-8 sm:pt-12">
               <h4 className="border-b-4 border-green pb-3 text-xl font-bold text-ink">Analisi finanziaria</h4>
               <dl className="mt-5 overflow-hidden border border-slate-200">
-                <FinancialRow label="Incasso lordo annuo" value={formatCurrency(result.gross_annual_revenue)} />
-                <FinancialRow label="Commissioni OTA" value={`- ${formatCurrency(result.ota_commission_gross)}`} negative />
+                {analysis.map((row) => <FinancialRow key={row.label} {...row} />)}
               </dl>
             </section>
 
             <section className="px-4 pb-4 sm:px-10 sm:pb-8">
               <h4 className="text-xl font-bold text-ink">Metriche chiave</h4>
               <div className="mt-4 grid grid-cols-3 overflow-hidden border border-slate-300">
-                <Metric label="Incasso lordo annuo" value={formatCurrency(result.gross_annual_revenue)} />
-                <Metric label="ADR" value={formatCurrency(data.adrPerNight)} />
-                <Metric label="Occupazione" value={formatPercent(data.occupancyRate)} />
+                {metrics.map((row) => <Metric key={row.label} label={row.label} value={row.value} />)}
               </div>
             </section>
 
             <section className="mx-4 mb-4 rounded-lg bg-amber-50 p-5 text-sm leading-6 text-ink sm:mx-10 sm:mb-8 sm:p-6">
-              <p><strong>Parametri:</strong> Mix Airbnb {formatPercent(data.airbnbMixRate)} · Booking {formatPercent(data.bookingMixRate)} · Diretto {formatPercent(data.directMixRate)}</p>
+              <p><strong>Parametri:</strong> {channelMix}</p>
               {disclaimer ? <p className="mt-4">{disclaimer}</p> : null}
             </section>
 

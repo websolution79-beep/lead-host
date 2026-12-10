@@ -574,6 +574,7 @@ export function AdminLeadFinancialEstimateModal({
           leadTitle={leadTitle}
           location={location}
           onClose={() => setPreviewOpen(false)}
+          viewer={internalOnly ? "internal" : "admin"}
         />
       ) : null}
     </div>

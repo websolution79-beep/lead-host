@@ -1,5 +1,6 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAdminAuditLog } from "@/lib/admin/audit";
 import {
   adminApiErrorResponse,
@@ -142,9 +143,9 @@ export async function GET(request: NextRequest) {
 
     if (!requestedProfileId) {
       const page = await fetchPmListPage(supabase, request.nextUrl.searchParams, search, managedPropertiesFilter);
-      if (page) return NextResponse.json(page, {
-        headers: { "Cache-Control": "private, max-age=15, stale-while-revalidate=45" },
-      });
+      if (page) return NextResponse.json({
+        ...page, propertyManagers: await withNdaBadges(supabase, page.propertyManagers),
+      }, { headers: { "Cache-Control": "private, max-age=15, stale-while-revalidate=45" } });
     }
 
     const rolesQuery = supabase
@@ -330,7 +331,7 @@ export async function GET(request: NextRequest) {
 
       return NextResponse.json(
         {
-          propertyManagers,
+          propertyManagers: await withNdaBadges(supabase, propertyManagers),
             pagination: buildPagination(
               pagination.page,
               pagination.pageSize,
@@ -646,9 +647,26 @@ export async function GET(request: NextRequest) {
       })
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
-    return NextResponse.json({ propertyManagers });
+    return NextResponse.json({ propertyManagers: await withNdaBadges(supabase, propertyManagers) });
   } catch (error) {
     return adminApiErrorResponse(error);
+  }
+}
+
+async function withNdaBadges<T extends { profileId: string }>(
+  supabase: Awaited<ReturnType<typeof requireSuperAdmin>>["supabase"], records: T[],
+) {
+  if (!records.length) return records;
+  try {
+    const { data, error } = await (supabase as unknown as SupabaseClient).from("pm_attachments")
+      .select("profile_id").eq("kind", "nda").in("profile_id", records.map(record => record.profileId))
+      .abortSignal(AbortSignal.timeout(2000)).returns<{ profile_id: string }[]>();
+    // Keep the existing PM list usable before the additive migration or during an archive failure.
+    if (error) return records;
+    const received = new Set(data?.map(row => row.profile_id));
+    return records.map(record => ({ ...record, ndaReceived: received.has(record.profileId) }));
+  } catch {
+    return records;
   }
 }
 

@@ -13,6 +13,7 @@ import {
   Mail,
   ReceiptText,
   Search,
+  ShieldCheck,
   ShoppingBag,
   UserCheck,
   Users,
@@ -32,11 +33,14 @@ import {
 import { AdminCustomerAnalysis } from "@/components/admin-customer-analysis";
 import { useAppSession } from "@/components/app-session-provider";
 import { PropertyManagerExportModal } from "@/components/property-manager-export-modal";
+import { AdminPmAttachments } from "@/components/admin-pm-attachments";
+import { canAccessPmAttachments } from "@/lib/admin/pm-attachments";
 
 type ManagedPropertiesFilter = "" | ManagedPropertiesRange | "not_indicated";
 
 type PropertyManagerRecord = {
   profileId: string;
+  ndaReceived?: boolean;
   email: string;
   firstName: string | null;
   lastName: string | null;
@@ -530,6 +534,20 @@ export function AdminPropertyManagersConsole() {
                 (isBonusSaving && bonusTarget?.profileId === selectedRecord.profileId)
               }
               canGrantBonus={Boolean(session.isSuperAdmin)}
+              attachments={canAccessPmAttachments(session.isSuperAdmin, session.adminPermissions) ? (
+                <AdminPmAttachments
+                  key={selectedRecord.profileId}
+                  profileId={selectedRecord.profileId}
+                  canWrite={canAccessPmAttachments(session.isSuperAdmin, session.adminPermissions, "write")}
+                  canRemove={Boolean(session.isSuperAdmin)}
+                  getAccessToken={getAccessToken}
+                  onNdaChange={received => {
+                    const profileId = selectedRecord.profileId;
+                    setSelectedRecord(current => current?.profileId === profileId ? { ...current, ndaReceived: received } : current);
+                    setRecords(current => current.map(record => record.profileId === profileId ? { ...record, ndaReceived: received } : record));
+                  }}
+                />
+              ) : null}
               onGrantBonus={() => {
                 setNotice("");
                 setBonusTarget(selectedRecord);
@@ -572,6 +590,7 @@ export function AdminPropertyManagersConsole() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="font-semibold text-ink">{displayName}</p>
+                      {record.ndaReceived ? <span className="mt-1 inline-block"><NdaBadge /></span> : null}
                       <p className="mt-1 break-all text-sm text-slate-500">{record.email}</p>
                       <p className="mt-1 text-sm text-slate-500">
                         {record.phone ?? "Telefono assente"}
@@ -671,7 +690,10 @@ export function AdminPropertyManagersConsole() {
                       }`}
                     >
                       <td className="px-5 py-4">
-                        <p className="font-semibold text-ink">{displayName}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold text-ink">{displayName}</p>
+                          {record.ndaReceived ? <NdaBadge /> : null}
+                        </div>
                         <p className="mt-1 text-slate-500">{record.email}</p>
                         <p className="mt-1 text-slate-500">{record.phone ?? "Telefono assente"}</p>
                       </td>
@@ -776,6 +798,7 @@ function PropertyManagerDetail({
   record,
   isBusy,
   canGrantBonus,
+  attachments,
   onGrantBonus,
   onClose,
   onSuspend,
@@ -784,6 +807,7 @@ function PropertyManagerDetail({
   record: PropertyManagerRecord;
   isBusy: boolean;
   canGrantBonus: boolean;
+  attachments: ReactNode;
   onGrantBonus: () => void;
   onClose: () => void;
   onSuspend: () => void;
@@ -815,6 +839,7 @@ function PropertyManagerDetail({
             <h2 className="mt-2 text-2xl font-semibold text-ink">{displayName}</h2>
             <div className="mt-3 flex flex-wrap gap-2">
               <StatusBadge record={record} />
+              {record.ndaReceived ? <NdaBadge /> : null}
               <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
                 Iscritto il {formatDate(record.createdAt)}
               </span>
@@ -857,6 +882,7 @@ function PropertyManagerDetail({
 
       <div className="grid gap-6 p-6 xl:grid-cols-[1.05fr_0.95fr]">
         <div className="grid gap-6">
+          {attachments}
           <DetailSection icon={UserCheck} title="Dati iscrizione PM">
             <DetailGrid
               items={[
@@ -1319,6 +1345,12 @@ function MetricTile({ label, value }: { label: string; value: string | number })
       <p className="mt-2 text-xl font-semibold text-ink">{value}</p>
     </div>
   );
+}
+
+function NdaBadge() {
+  return <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-900">
+    <ShieldCheck size={14} aria-hidden="true" /> NDA ricevuto
+  </span>;
 }
 
 function StatusBadge({ record }: { record: PropertyManagerRecord }) {

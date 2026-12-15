@@ -93,7 +93,7 @@ export default async function PrimeLeadDetailPage({
 
           <section className="mt-8 border-t border-ink/10 pt-6">
             <h3 className="text-lg font-semibold text-ink">Descrizione proprietario</h3>
-            <p className="mt-3 leading-8 text-muted">{lead.ownerDescription}</p>
+            <p className="mt-3 whitespace-pre-line leading-8 text-muted [overflow-wrap:anywhere]">{lead.ownerDescription}</p>
           </section>
 
           <section className="mt-8 border-t border-ink/10 pt-6">

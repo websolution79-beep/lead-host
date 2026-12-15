@@ -144,7 +144,7 @@ export function MyLeadDetail({ leadId }: MyLeadDetailProps) {
           <h3 className="text-lg font-semibold text-ink">
             Descrizione proprietario
           </h3>
-          <p className="mt-3 max-w-3xl leading-8 text-muted">
+          <p className="mt-3 max-w-3xl whitespace-pre-line leading-8 text-muted [overflow-wrap:anywhere]">
             {lead.ownerDescription}
           </p>
         </section>

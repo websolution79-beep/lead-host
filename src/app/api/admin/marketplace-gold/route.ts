@@ -90,6 +90,7 @@ export async function PATCH(request: NextRequest) {
     if (error) {
       if (error.message.includes("gold_referent_unavailable")) throw new AdminApiError(409, "Il referente deve essere attivo e avere un numero WhatsApp.");
       if (error.message.includes("gold_lead_not_eligible")) throw new AdminApiError(409, "Questo lead non puo essere pubblicato come GOLD.");
+      if (error.message.includes("gold_classic_conversion_blocked")) throw new AdminApiError(409, "L'annuncio classico non risulta ritirato per la conversione o ha acquisti, tentativi di pagamento o booking associati.");
       if (error.message.includes("gold_property_missing")) throw new AdminApiError(409, "Completa prima la scheda immobile.");
       throw error;
     }

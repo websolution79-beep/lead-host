@@ -58,7 +58,8 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const { ownerRequestId } = await context.params;
     const { supabase, isSuperAdmin } = await requireSuperAdmin(request);
     const lead = await getLead(supabase, ownerRequestId);
-    const isGold = !lead && Boolean(await getGoldOffer(supabase as unknown as SupabaseClient, ownerRequestId));
+    const isGold = (!lead || lead.internal_status === "cancelled") &&
+      Boolean(await getGoldOffer(supabase as unknown as SupabaseClient, ownerRequestId));
     const readOnly = isGold && !isSuperAdmin;
 
     const [estimateResult, template] = await Promise.all([
@@ -81,7 +82,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
 
     return NextResponse.json(
       {
-        leadId: lead?.id ?? null,
+        leadId: isGold ? null : lead?.id ?? null,
         estimate: isGold && estimateResult.data
           ? { ...estimateResult.data, is_visible: false }
           : estimateResult.data,
@@ -101,7 +102,8 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     const payload = estimateSchema.parse(await request.json());
     const { supabase, profile, isSuperAdmin } = await requireSuperAdmin(request);
     const lead = await getLead(supabase, ownerRequestId);
-    const isGold = !lead && Boolean(await getGoldOffer(supabase as unknown as SupabaseClient, ownerRequestId));
+    const isGold = (!lead || lead.internal_status === "cancelled") &&
+      Boolean(await getGoldOffer(supabase as unknown as SupabaseClient, ownerRequestId));
     if (isGold && !isSuperAdmin) {
       throw new AdminApiError(403, "Solo il Super Admin puo modificare la stima GOLD.");
     }
@@ -166,7 +168,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
       : await supabase
           .from("marketplace_financial_estimates")
           .insert({
-            lead_id: lead?.id ?? null,
+            lead_id: isGold ? null : lead?.id ?? null,
             owner_request_id: ownerRequestId,
             created_by_profile_id: profile.id,
             ...values,
@@ -209,7 +211,7 @@ async function getLead(
 ) {
   const result = await supabase
     .from("leads")
-    .select("id")
+    .select("id,internal_status")
     .eq("owner_request_id", ownerRequestId)
     .maybeSingle();
   if (result.error) throw result.error;

@@ -147,7 +147,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
     listAbort.current?.abort();
     listAbort.current = null;
   }, []);
-  const [detailRecord, setDetailRecord] = useState<(AdminLeadRecord & { hasFinancialEstimate?: boolean }) | null>(null);
+  const [detailRecord, setDetailRecord] = useState<(AdminLeadRecord & { hasFinancialEstimate?: boolean; goldConversionReady?: boolean }) | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [listPage, setListPage] = useState<{ records: AdminLeadListRecord[]; pagination: NonNullable<AdminLeadsResponse["pagination"]> } | null>(null);
   const [loadedKey, setLoadedKey] = useState("");
@@ -239,6 +239,7 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
   const selectedRecord = selectedId
     ? records.find((record) => record.ownerRequestId === selectedId) ?? (detailRecord?.ownerRequestId === selectedId ? detailRecord : null)
     : null;
+  const goldConversionReady = detailRecord?.ownerRequestId === selectedId && detailRecord.goldConversionReady === true;
   const editingRecord = editingId
     ? records.find((record) => record.ownerRequestId === editingId) ?? (detailRecord?.ownerRequestId === editingId ? detailRecord : null)
     : null;
@@ -534,10 +535,10 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
       const response = await fetch(`/api/admin/leads/${id}`, {
         headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: controller.signal,
       });
-      const payload = await response.json() as { record?: AdminLeadRecord; hasFinancialEstimate?: boolean; error?: string };
+      const payload = await response.json() as { record?: AdminLeadRecord; hasFinancialEstimate?: boolean; goldConversionReady?: boolean; error?: string };
       if (loadId !== detailLoadId.current) return;
       if (!response.ok || !payload.record || payload.record.ownerRequestId !== id) throw new Error(payload.error ?? "Non riesco a caricare il dettaglio.");
-      setDetailRecord({ ...payload.record, hasFinancialEstimate: payload.hasFinancialEstimate === true });
+      setDetailRecord({ ...payload.record, hasFinancialEstimate: payload.hasFinancialEstimate === true, goldConversionReady: payload.goldConversionReady === true });
       initializeApprovalDraft(payload.record);
     } catch (cause) {
       if (loadId !== detailLoadId.current) return;
@@ -1084,7 +1085,8 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
               showVideoCalls={showVideoCalls}
               gold={selectedGold}
               hasFinancialEstimate={detailRecord?.ownerRequestId === selectedRecord.ownerRequestId && detailRecord.hasFinancialEstimate === true}
-              goldControls={showGold && session.isSuperAdmin && !selectedRecord.lead ? (
+              goldConversionReady={goldConversionReady}
+              goldControls={showGold && session.isSuperAdmin && (selectedGold || !selectedRecord.lead || goldConversionReady) ? (
                 selectedGold ? <details key={selectedGold.id} className="mt-4 rounded-lg border border-amber-200 p-3">
                   <summary className="cursor-pointer rounded px-2 py-2 text-sm font-bold text-ink">
                     Gestisci Lead GOLD
@@ -1096,7 +1098,9 @@ export function AdminLeadsConsole({ showVideoCalls = false, showGold = false }: 
                   </Link>
                 </details> : ["to_verify", "pending", "approved"].includes(selectedRecord.requestStatus)
                   ? <AdminGoldOffer key={`gold-draft-${selectedRecord.ownerRequestId}`} ownerRequestId={selectedRecord.ownerRequestId}
-                      collapsible initialTitle={buildDefaultTitle(selectedRecord)} onSaved={() => { setSelectedId(null); void loadRecords(); }} />
+                      collapsible initialTitle={goldConversionReady ? selectedRecord.lead?.title ?? buildDefaultTitle(selectedRecord) : buildDefaultTitle(selectedRecord)}
+                      initialDescription={goldConversionReady ? selectedRecord.property?.description ?? "" : ""}
+                      onSaved={() => { setSelectedId(null); void loadRecords(); }} />
                   : null
               ) : null}
               canManage={canManageLeads}
@@ -1201,6 +1205,7 @@ function LeadDetailPanel({
   getAccessToken,
   showVideoCalls,
   goldControls,
+  goldConversionReady,
   gold,
   hasFinancialEstimate,
   canManage,
@@ -1227,6 +1232,7 @@ function LeadDetailPanel({
   getAccessToken: () => Promise<string | null>;
   showVideoCalls: boolean;
   goldControls: React.ReactNode;
+  goldConversionReady: boolean;
   gold?: AdminLeadListRecord["gold"];
   hasFinancialEstimate: boolean;
   canManage: boolean;
@@ -1255,6 +1261,8 @@ function LeadDetailPanel({
   const [estimateOpen, setEstimateOpen] = useState(false);
   const canApprove =
     canManage &&
+    !goldConversionReady &&
+    !gold &&
     (isNewLead(record) ||
       isPendingLead(record) ||
       record.requestStatus === "approved");

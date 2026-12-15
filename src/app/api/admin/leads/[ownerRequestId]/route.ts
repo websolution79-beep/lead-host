@@ -13,6 +13,7 @@ import type { Database, Json } from "@/lib/supabase/database.types";
 import { MARKETPLACE_LEADS_CACHE_TAG } from "@/lib/cache/tags";
 import { detectLeadEditActivity } from "@/lib/lead-operational-activity";
 import { fetchAdminLeadRecords } from "@/lib/admin/lead-records";
+import { goldMarketplaceEnabled } from "@/lib/domain/gold-marketplace-server";
 
 type RouteContext = {
   params: Promise<{
@@ -98,7 +99,7 @@ type ServiceClient = SupabaseClient<Database>;
 
 export async function GET(request: NextRequest, context: RouteContext) {
   try {
-    const { supabase } = await requireSuperAdmin(request);
+    const { supabase, isSuperAdmin } = await requireSuperAdmin(request);
     const { ownerRequestId } = await context.params;
     if (!z.string().uuid().safeParse(ownerRequestId).success) {
       return NextResponse.json({ error: "Identificativo lead non valido." }, { status: 400 });
@@ -108,10 +109,23 @@ export async function GET(request: NextRequest, context: RouteContext) {
       hasSavedFinancialEstimate(supabase, ownerRequestId).catch(() => false),
     ]);
     if (!record) return NextResponse.json({ error: "Lead non trovato." }, { status: 404 });
-    return NextResponse.json({ record, hasFinancialEstimate }, { headers: { "Cache-Control": "no-store" } });
+    const goldConversionReady = Boolean(
+      isSuperAdmin && goldMarketplaceEnabled() &&
+      record.lead?.internalStatus === "cancelled" &&
+      ["to_verify", "pending", "approved"].includes(record.requestStatus) &&
+      await canConvertWithdrawnLeadToGold(supabase, ownerRequestId).catch(() => false),
+    );
+    return NextResponse.json({ record, hasFinancialEstimate, goldConversionReady }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return adminApiErrorResponse(error);
   }
+}
+
+async function canConvertWithdrawnLeadToGold(supabase: ServiceClient, ownerRequestId: string) {
+  const { data, error } = await (supabase as unknown as SupabaseClient)
+    .rpc("can_convert_withdrawn_marketplace_lead_to_gold", { p_owner_request_id: ownerRequestId })
+    .abortSignal(AbortSignal.timeout(2000));
+  return !error && data === true;
 }
 
 async function hasSavedFinancialEstimate(supabase: ServiceClient, ownerRequestId: string) {

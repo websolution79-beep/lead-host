@@ -50,15 +50,15 @@ export function AdminGoldContact({ memberId }: { memberId: string }) {
   </section>;
 }
 
-export function AdminGoldOffer({ ownerRequestId, initialTitle = "", onSaved, collapsible = false }: {
-  ownerRequestId: string; initialTitle?: string; onSaved?: () => void; collapsible?: boolean;
+export function AdminGoldOffer({ ownerRequestId, initialTitle = "", initialDescription = "", onSaved, collapsible = false }: {
+  ownerRequestId: string; initialTitle?: string; initialDescription?: string; onSaved?: () => void; collapsible?: boolean;
 }) {
   const router = useRouter();
   const api = useGoldApi();
   const [offer, setOffer] = useState<GoldOffer | null>(null);
   const [referents, setReferents] = useState<{ id: string; name: string }[]>([]);
   const [title, setTitle] = useState(initialTitle);
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(initialDescription);
   const [memberId, setMemberId] = useState("");
   const [status, setStatus] = useState<GoldStatus>("available");
   const [ready, setReady] = useState(false);
@@ -73,11 +73,11 @@ export function AdminGoldOffer({ ownerRequestId, initialTitle = "", onSaved, col
       if (!active) return;
       const current = result.offer as GoldOffer | null;
       setOffer(current); setReferents(result.referents);
-      setTitle(current?.title ?? initialTitle); setDescription(current?.public_description ?? "");
+      setTitle(current?.title ?? initialTitle); setDescription(current?.public_description ?? initialDescription);
       setMemberId(current?.member_id ?? result.suggestedId ?? ""); setStatus(current?.status ?? "available"); setReady(true);
     }).catch(error => { if (active) setError(error.message); });
     return () => { active = false; };
-  }, [api, ownerRequestId, initialTitle, collapsible, hasOpened]);
+  }, [api, ownerRequestId, initialTitle, initialDescription, collapsible, hasOpened]);
   const titleLabel = "Lead GOLD · Trattativa privata";
   const panelClass = "my-4 rounded-lg border border-amber-400 bg-amber-50/40";
   const fields = <>

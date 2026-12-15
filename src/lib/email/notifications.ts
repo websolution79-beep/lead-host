@@ -3,6 +3,7 @@ import { readRowsInIdBatches } from "@/lib/supabase/batched-query";
 import { boundedMap } from "@/lib/async/bounded-map";
 import { resolveTransactionalEmailTemplate } from "@/lib/config/transactional-email-settings";
 import { formatCurrencyCents } from "@/lib/auth/roles";
+import { leadDigestLine } from "@/lib/email/gold-notification-content";
 import {
   fetchEffectiveMarketplacePromotion,
   resolvePromotionalPrice,
@@ -969,11 +970,11 @@ export async function sendLeadDigest({
 }: {
   profile: ProfileRow;
   propertyManagerId: string;
-  leads: LeadSummary[];
+  leads: (LeadSummary & { gold?: boolean })[];
 }) {
   const supabase = createServiceSupabaseClient();
   const { promotion } = await fetchEffectiveMarketplacePromotion(supabase);
-  const effectiveLeads = leads.map((lead) => ({
+  const effectiveLeads = leads.map((lead) => lead.gold ? lead : ({
     ...lead,
     shared_price_cents: resolvePromotionalPrice(
       promotion,
@@ -993,6 +994,7 @@ export async function sendLeadDigest({
       province: lead.province,
       sharedPriceCents: lead.shared_price_cents,
       exclusivePriceCents: lead.exclusive_price_cents,
+      gold: lead.gold,
     })),
   );
 
@@ -1004,12 +1006,7 @@ export async function sendLeadDigest({
     metadata: { lead_ids: effectiveLeads.map((lead) => lead.id) },
     templateVariables: {
       lead_count: effectiveLeads.length,
-      lead_list_text: effectiveLeads
-        .map(
-          (lead) =>
-            `- ${lead.title}${lead.city ? `, ${lead.city}` : ""}: condiviso ${formatCurrencyCents(lead.shared_price_cents)}, esclusivo ${formatCurrencyCents(lead.exclusive_price_cents)}`,
-        )
-        .join("\n"),
+      lead_list_text: effectiveLeads.map(leadDigestLine).join("\n"),
     },
     ...email,
   });

@@ -3,11 +3,13 @@ import { getEnv } from "@/lib/env";
 import { createServiceSupabaseClient } from "@/lib/supabase/server";
 import { sendLeadDigest } from "@/lib/email/notifications";
 import { readRowsInIdBatches } from "@/lib/supabase/batched-query";
+import { getGoldDigestLeads } from "@/lib/email/gold-notifications";
 
 type PreferenceRow = {
   profile_id: string;
   new_lead_frequency: "daily" | "every_3_days";
   last_lead_digest_sent_at: string | null;
+  transactional_enabled: boolean | null;
 };
 
 type PropertyManagerRow = {
@@ -59,7 +61,7 @@ export async function GET(request: NextRequest) {
     };
   };
   const { data: preferences, error: preferencesError } = await preferencesTable
-    .select("profile_id,new_lead_frequency,last_lead_digest_sent_at")
+    .select("profile_id,new_lead_frequency,last_lead_digest_sent_at,transactional_enabled")
     .in("new_lead_frequency", ["daily", "every_3_days"]);
 
   if (preferencesError) {
@@ -76,7 +78,9 @@ export async function GET(request: NextRequest) {
   }
 
   const profileIds = duePreferences.map((item) => item.profile_id);
-  const [profiles, propertyManagers, leadsResult] = await Promise.all([
+  const oldestDigestDate = duePreferences.reduce((oldest, preference) =>
+    Math.min(oldest, getDigestSince(preference).getTime()), Date.now());
+  const [profiles, propertyManagers, leadsResult, goldLeads] = await Promise.all([
       readRowsInIdBatches<ProfileRow>(profileIds, (batch) => supabase
         .from("profiles")
         .select("id,email,first_name,last_name,status")
@@ -93,6 +97,10 @@ export async function GET(request: NextRequest) {
         .not("published_at", "is", null)
         .order("published_at", { ascending: false })
         .limit(40),
+      getGoldDigestLeads(new Date(oldestDigestDate).toISOString()).catch(() => {
+        console.warn("GOLD digest leads unavailable.");
+        return [];
+      }),
     ]);
 
   if (leadsResult.error) throw leadsResult.error;
@@ -121,7 +129,7 @@ export async function GET(request: NextRequest) {
     if (!profile || !propertyManager) continue;
 
     const since = getDigestSince(preference);
-    const digestLeads = leadRows
+    const classicLeads = leadRows
       .filter((lead) => {
         if (!lead.published_at) return false;
         return new Date(lead.published_at).getTime() >= since.getTime();
@@ -135,14 +143,21 @@ export async function GET(request: NextRequest) {
           province: property?.province ?? null,
         };
       });
+    const eligibleGold = preference.transactional_enabled === false ? [] : goldLeads.filter(
+      (lead) => Date.parse(lead.published_at) > since.getTime(),
+    );
+    const digestLeads = [...classicLeads, ...eligibleGold].sort(
+      (a, b) => Date.parse(b.published_at ?? "") - Date.parse(a.published_at ?? ""),
+    );
 
     if (!digestLeads.length) continue;
 
-    await sendLeadDigest({
+    const result = await sendLeadDigest({
       profile,
       propertyManagerId: propertyManager.id,
       leads: digestLeads,
     });
+    if (eligibleGold.length && result.status === "failed") continue;
     await preferencesTable
       .update({ last_lead_digest_sent_at: new Date().toISOString() })
       .eq("profile_id", preference.profile_id);

@@ -14,6 +14,7 @@ type LeadDigestItem = {
   province: string | null;
   sharedPriceCents: number;
   exclusivePriceCents: number;
+  gold?: boolean;
 };
 
 export function renderWelcomeEmail(firstName: string | null) {
@@ -102,13 +103,14 @@ export function renderLeadDigestEmail(leads: LeadDigestItem[]) {
   const listText = leads
     .map(
       (lead) =>
-        `- ${lead.title}${lead.city ? `, ${lead.city}` : ""}: condiviso ${formatCurrencyCents(lead.sharedPriceCents)}, esclusivo ${formatCurrencyCents(lead.exclusivePriceCents)}`,
+        lead.gold ? `- Lead GOLD · ${lead.title}${lead.city ? `, ${lead.city}` : ""}: trattativa privata`
+          : `- ${lead.title}${lead.city ? `, ${lead.city}` : ""}: condiviso ${formatCurrencyCents(lead.sharedPriceCents)}, esclusivo ${formatCurrencyCents(lead.exclusivePriceCents)}`,
     )
     .join("\n");
   const listHtml = leads
     .map(
       (lead) =>
-        `<li><strong>${escapeHtml(lead.title)}</strong>${lead.city ? `, ${escapeHtml(lead.city)}` : ""}<br><span>Condiviso ${formatCurrencyCents(lead.sharedPriceCents)} - Esclusivo ${formatCurrencyCents(lead.exclusivePriceCents)}</span></li>`,
+        `<li><strong>${lead.gold ? "Lead GOLD · " : ""}${escapeHtml(lead.title)}</strong>${lead.city ? `, ${escapeHtml(lead.city)}` : ""}<br><span>${lead.gold ? "Trattativa privata" : `Condiviso ${formatCurrencyCents(lead.sharedPriceCents)} - Esclusivo ${formatCurrencyCents(lead.exclusivePriceCents)}`}</span></li>`,
     )
     .join("");
 

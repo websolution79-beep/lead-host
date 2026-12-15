@@ -56,6 +56,7 @@ async function harness() {
         '@/lib/brevo/worker':{runBrevoWorkerSafely:async()=>{}},
         '@/lib/env':{getEnv:()=>state.cronSecret},
         '@/lib/email/service-campaigns':{processServiceEmailQueue:async()=>({processed:0})},
+        '@/lib/email/gold-notifications':{runGoldNotificationWorkerSafely:async()=>{}},
         '@/lib/team-compensation/worker':{runTeamCompensationWorkerSafely:async()=>({processed:0}),reconcileTeamRefundCompensationsSafely:async()=>({processed:0})},
         '@/lib/cache/tags':{MARKETPLACE_LEADS_CACHE_TAG:'test-leads'},
         '@/lib/legal/terms':{CURRENT_TERMS_VERSION:'current-test'},

@@ -1,4 +1,4 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { AdminApiError, adminApiErrorResponse, requireSuperAdmin } from "@/lib/admin/auth";
@@ -6,6 +6,9 @@ import { fetchGoldReferents, getGoldOffer, goldMarketplaceEnabled } from "@/lib/
 import { goldReference, goldStatuses, normalizeGoldWhatsapp } from "@/lib/domain/gold-leads";
 import { sendManualGoldLeadToTelegram } from "@/lib/telegram/service";
 import { writeAdminAuditLog } from "@/lib/admin/audit";
+import { goldNotificationsEnabled, runGoldNotificationWorkerSafely } from "@/lib/email/gold-notifications";
+
+export const maxDuration = 300;
 
 const uuid = z.string().uuid();
 const payload = z.discriminatedUnion("action", [
@@ -83,7 +86,8 @@ export async function PATCH(request: NextRequest) {
       if (error) throw error;
       return json({ number: "+" + number });
     }
-    const { data, error } = await db.rpc("save_marketplace_gold_offer", {
+    const notify = goldNotificationsEnabled();
+    const { data, error } = await db.rpc(notify ? "save_marketplace_gold_offer_with_notifications" : "save_marketplace_gold_offer", {
       p_owner_request_id: input.ownerRequestId, p_member_id: input.memberId, p_title: input.title,
       p_public_description: input.description, p_status: input.status, p_actor_profile_id: actor,
     });
@@ -96,6 +100,7 @@ export async function PATCH(request: NextRequest) {
     }
     const offer = Array.isArray(data) ? data[0] : data;
     if (!offer?.id) throw new AdminApiError(503, "Lead GOLD non disponibile dopo il salvataggio.");
+    if (notify) after(() => runGoldNotificationWorkerSafely(offer.id));
     await writeAdminAuditLog({ supabase, request, actorProfileId: actor, isSuperAdmin: true,
       entityType: "marketplace_gold_offer", entityId: offer.id, action: "lead.gold_saved",
       after: { owner_request_id: input.ownerRequestId, status: input.status, member_id: offer.member_id } });

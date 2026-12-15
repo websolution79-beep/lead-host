@@ -3,10 +3,14 @@ import { processServiceEmailQueue } from "@/lib/email/service-campaigns";
 import { getEnv } from "@/lib/env";
 import { runMarketplacePromotionWorkerSafely } from "@/lib/team-compensation/marketplace-promotion-worker";
 import { runBookingCallEmailWorkerSafely } from "@/lib/booking-call/email-worker";
+import { runGoldNotificationWorkerSafely } from "@/lib/email/gold-notifications";
+import { after } from "next/server";
 import {
   reconcileTeamRefundCompensationsSafely,
   runTeamCompensationWorkerSafely,
 } from "@/lib/team-compensation/worker";
+
+export const maxDuration = 300;
 
 export async function GET(request: NextRequest) {
   const cronSecret = getEnv("CRON_SECRET");
@@ -19,6 +23,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    if (cronSecret) after(() => runGoldNotificationWorkerSafely());
     const [result, compensations, refundCompensations, marketplacePromotions, bookingCalls] = await Promise.all([
       processServiceEmailQueue(5, 100),
       runTeamCompensationWorkerSafely(100),
